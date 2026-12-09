@@ -280,7 +280,7 @@ module.exports = cds.service.impl(async function () {
         // readable code so the user never sees a GUID, which means the code
         // can be the only thing that arrived.
         const loc = await db.run(SELECT.one.from('fuelsphere.STORAGE_LOCATION')
-            .columns('ID', 'code', 'is_active')
+            .columns('ID', 'code', 'is_active', 'location_type')
             .where(d.location_ID ? { ID: d.location_ID } : { code: d.location_code || '' }));
         if (loc) d.location_ID = loc.ID;
         if (!loc) return req.error(400, 'DFL423: that storage location no longer exists.', 'location_ID');
@@ -288,6 +288,29 @@ module.exports = cds.service.impl(async function () {
             return req.error(400, `DFL423: ${loc.code} is not active and cannot receive fuel. `
                 + 'Pick another tank, or reactivate it in Defuel Configuration.', 'location_ID');
         }
+
+        // ---- NOT INTO THE BULK FARM, 9 Dec 2026 -------------------------
+        //
+        // A THIRD location_type ARRIVED WITH UPLIFT FROM BULK STORAGE, and
+        // the enum widening alone would have let a defuel land in it. The
+        // refusal is here and not in the type because location_type says what
+        // a tank IS; what may be put into it is a question for the document
+        // doing the putting - the line this service already draws between
+        // DEFUEL and TEMP.
+        //
+        // WHY IT MATTERS RATHER THAN BEING UNTIDY: bulk stock is valued by
+        // S/4 as plant stock, and a defuel writes a FuelSphere valuation
+        // layer. Fuel defuelled into the bulk farm would exist in both, be
+        // issued once on a stock transport order and once as a temp-tank
+        // re-uplift, and the two systems would disagree about a tank nobody
+        // reconciles by hand.
+        if (loc.location_type === 'BULK') {
+            return req.error(400, `DFL433: ${loc.code} is a BULK tank farm holding stock S/4 `
+                + 'values as plant stock, so a defuel cannot be put into it. Use a TEMP '
+                + 'location if the fuel is to be re-uplifted, or a DEFUEL location if it '
+                + 'goes back to the vendor.', 'location_ID');
+        }
+
         d.location_code = loc.code;
 
         // THE DEFUELLING AGENT'S NAME IS STORED, not read through the

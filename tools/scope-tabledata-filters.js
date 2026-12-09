@@ -64,7 +64,50 @@ const RUNTIME_WRITTEN = {
     // on but the keys, and there are four of each. CREDIT_MEMO_LINES has no
     // audit columns at all, so keys are the only scope it can have.
     'fuelsphere-CREDIT_MEMOS': { by: 'keys', keys: ['ID'] },
-    'fuelsphere-CREDIT_MEMO_LINES': { by: 'keys', keys: ['ID'] }
+    'fuelsphere-CREDIT_MEMO_LINES': { by: 'keys', keys: ['ID'] },
+
+    // ---- THE TWO SUPPLIER MAPS, 9 Dec 2026 -----------------------------
+    //
+    // SEEDED AND WRITTEN SINCE THE DAY THE MAPPING APPS SHIPPED, and never
+    // scoped - so their imports claimed the whole table and every HDI deploy
+    // deleted the rows a consultant had entered. Found while adding
+    // self-supply, which is CONFIGURED IN EXACTLY THESE TWO TABLES: without
+    // this, a station ticked as self-supplied reverts to a vendor at the next
+    // deploy, and the only evidence is a posting that starts failing.
+    //
+    // 'stamps' RATHER THAN 'stamp' because each seed carries several: the
+    // station map has MIGRATION_DESIGNATIONS, SEED_TP_COMMERCIAL and
+    // SEED_CARRIER_LOOKUP, the flight map has MIGRATION_DESIGNATIONS and
+    // SEED_INTO_PLANE. Listing them here would go stale the first time a
+    // seeder was added, so the distinct values are READ FROM THE CSV - a
+    // handful of filter entries instead of three hundred keys, and it stays
+    // correct as the seed grows, which is the rule this whole file follows.
+    'fuelsphere-STATION_SUPPLIER_MAP': { by: 'stamps', column: 'CREATED_BY' },
+    'fuelsphere-FLIGHT_SUPPLIER_MAP': { by: 'stamps', column: 'CREATED_BY' },
+
+    // ---- STORAGE_LOCATION, 9 Dec 2026 ---------------------------------
+    //
+    // THE THIRD TABLE WITH THE SAME DEFECT, found the same way: Defuel
+    // Configuration MAINTAINS these rows - the mapping guard CAR416 tells
+    // the user to go and add one - and the import claimed the whole table,
+    // so every HDI deploy deleted every tank anybody had configured.
+    //
+    // IT MATTERS MORE NOW THAN IT DID: a BULK tank farm is what a stock
+    // transport order is issued from, so a deploy that deletes it does not
+    // just lose a row - it stops the self-supply posting at every station
+    // that was configured by hand, and the symptom appears at the wing.
+    'fuelsphere-STORAGE_LOCATION': { by: 'stamps', column: 'CREATED_BY' },
+
+    // ---- THE STO TRACKER CONFIGURATION, 9 Dec 2026 --------------------
+    //
+    // SEEDED AND MAINTAINED BY HAND, which is the pair that needs scoping.
+    // Both are draft-enabled on StoTrackerService so a controller adds a
+    // carrier threshold row and a station notification rule through the app,
+    // and an unscoped import would delete every one of them on the next
+    // deploy - taking the carrier's tolerances with it and silently judging
+    // every STO by the built-in defaults instead.
+    'fuelsphere-STO_TRACKER_RULE': { by: 'stamps', column: 'CREATED_BY' },
+    'fuelsphere-STO_NOTIFICATION_RULE': { by: 'stamps', column: 'CREATED_BY' }
 };
 
 let patched = 0;
@@ -88,6 +131,33 @@ for (const [base, rule] of Object.entries(RUNTIME_WRITTEN)) {
         // ONE ENTRY: everything this seeder wrote, and nothing else.
         filter = [{ [rule.column]: rule.value }];
         how = rule.column + '=' + rule.value;
+    } else if (rule.by === 'stamps') {
+        // SEVERAL SEEDERS, ONE TABLE. The distinct values are read from the
+        // CSV rather than listed in this file, so adding a seeder cannot
+        // silently narrow the filter and start deleting its rows.
+        //
+        // AN ARRAY OF OBJECTS IS AN OR in an HDI include_filter, and the keys
+        // inside one object are an AND - so one object per stamp is exactly
+        // "every row any of these seeders wrote, and nothing else".
+        const text = fs.readFileSync(csv, 'utf8');
+        const lines = text.split('\n').map((l) => l.replace('\r', '')).filter((l) => l.trim());
+        const cols = lines[0].split(';').map((c) => c.trim().toUpperCase());
+        const at = cols.indexOf(rule.column);
+        if (at < 0) {
+            console.error('  ' + base + ': no ' + rule.column + ' column in the CSV - left alone');
+            continue;
+        }
+        const seen = [];
+        for (const l of lines.slice(1)) {
+            const v = (l.split(';')[at] || '').trim();
+            if (v && !seen.includes(v)) seen.push(v);
+        }
+        if (!seen.length) {
+            console.error('  ' + base + ': ' + rule.column + ' is empty in every row - left alone');
+            continue;
+        }
+        filter = seen.map((v) => ({ [rule.column]: v }));
+        how = rule.column + ' in ' + seen.join(', ');
     } else {
         const text = fs.readFileSync(csv, 'utf8');
         const lines = text.split('\n').map((l) => l.replace('\r', '')).filter((l) => l.trim());

@@ -44,6 +44,19 @@ annotate DefuelConfigService.StorageLocations with @(
             // be done with the fuel in it — not a detail to be buried on the
             // object page.
             { Value: location_type, Label: 'Type',     ![@UI.Importance]: #High },
+
+            // ---- THE TANK FARM's S/4 COORDINATES, 9 Dec 2026 ------------
+            //
+            // ON THE LIST AND NOT ONLY THE OBJECT PAGE, because a BULK row
+            // without them CANNOT ISSUE A STOCK TRANSPORT ORDER - and the
+            // mapping guard CAR416 sends the user to this very screen to add
+            // the tank farm. Arriving here, filling in a code and a capacity
+            // and leaving again with no plant produces a station that looks
+            // configured and still has nothing to issue fuel from. Visible in
+            // the list is how a half-configured farm is spotted at a glance.
+            { Value: s4_plant_code,       Label: 'Plant',    ![@UI.Importance]: #High },
+            { Value: s4_storage_location, Label: 'Stor. loc.', ![@UI.Importance]: #High },
+
             { Value: capacity_kg,   Label: 'Capacity (kg)' },
             { Value: valid_from,    Label: 'Valid from' },
             { Value: valid_to,      Label: 'Valid to' },
@@ -69,6 +82,8 @@ annotate DefuelConfigService.StorageLocations with @(
                 { Value: airport_iata,  Label: 'Airport' },
                 { Value: station_code,  Label: 'Station' },
                 { Value: location_type, Label: 'Type' },
+                { Value: s4_plant_code,       Label: 'S/4 plant (BULK only)' },
+                { Value: s4_storage_location, Label: 'S/4 storage location (BULK only)' },
                 { Value: capacity_kg,   Label: 'Capacity (kg)' },
                 { Value: valid_from,    Label: 'Valid from' },
                 { Value: valid_to,      Label: 'Valid to' },
@@ -88,7 +103,26 @@ annotate DefuelConfigService.StorageLocations with {
                   @Common.FieldControl: #Mandatory;
     location_type @title: 'Type'
                   @Common.FieldControl: #Mandatory
-                  @Common.QuickInfo: 'DEFUEL holds fuel going back to the vendor or to disposal, and uplift OUT of it is refused — the return may already be priced and accrued. TEMP holds fuel waiting for another aircraft, and uplift out is permitted.';
+                  @Common.QuickInfo: 'DEFUEL holds fuel going back to the vendor or to disposal, and uplift OUT of it is refused — the return may already be priced and accrued. TEMP holds fuel waiting for another aircraft, and uplift out is permitted. BULK is the airline own bulk stock at a tank farm, issued on a stock transport order: S/4 values it as plant stock, so a defuel INTO one is refused (DFL433) and it is not offered as a defuel destination.';
+
+    // ---- WHERE S/4 KEEPS THE TANK, 9 Dec 2026 --------------------------
+    //
+    // NEEDED ONLY ON A BULK ROW, and empty on the other two. A stock
+    // transport order has to name the supplying plant and the storage
+    // location within it, and NEITHER CAN BE DERIVED FROM THE AIRPORT: the
+    // airport master resolves the station plant, which is the RECEIVING side,
+    // and a tank farm issuing fuel is frequently a different plant from the
+    // station receiving it. That difference is the whole point of a transfer.
+    //
+    // NOT MADE MANDATORY, DELIBERATELY. @mandatory is unconditional - it
+    // would make every DEFUEL and TEMP tank unsaveable without a plant they
+    // have no use for, which is the trap the supplier mappings fell into on
+    // this same day. A BULK row with no plant is instead REPORTED: CAR416 on
+    // the mapping side and the STO tracker row itself both say so.
+    s4_plant_code @title: 'S/4 Plant'
+                  @Common.QuickInfo: 'The supplying plant a stock transport order is raised against, for example 3MNL. BULK rows only - leave empty on a DEFUEL or TEMP tank, which issues nothing.';
+    s4_storage_location @title: 'S/4 Storage Location'
+                  @Common.QuickInfo: 'The storage location inside that plant, for example TK01. BULK rows only.';
     capacity_kg   @title: 'Capacity (kg)'
                   @Common.QuickInfo: 'Advisory. A negative balance is refused because it means fuel went missing; an over-full tank is a physical impossibility the system cannot detect and should not pretend to.';
     valid_from    @title: 'Valid From';

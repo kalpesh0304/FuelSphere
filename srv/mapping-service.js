@@ -92,6 +92,33 @@ module.exports = cds.service.impl(async function () {
         });
     });
 
+
+    // =======================================================================
+    // WHAT SELF-SUPPLY DISABLES ON SCREEN
+    // =======================================================================
+    //
+    // REGISTERED ON THE ACTIVE ENTITY AND ON .drafts BOTH. A draft-enabled
+    // entity is read through two of them, and a handler registered on only
+    // the active one leaves the virtual element absent on exactly the rows
+    // being edited - which is every row where the control matters.
+    //
+    // THE VALUE IS ALWAYS WRITTEN. Skipping a row drops the property from the
+    // response entirely and the client reports "invalid segment" against the
+    // annotation reading it, rather than simply defaulting.
+    // 1 and 7 ARE THE OData VALUES of #ReadOnly and #Mandatory. The
+    // supplier path keeps the requirement it has always had - these three
+    // fields were statically #Mandatory until today - and self-supply is the
+    // only state that relaxes it, down to ReadOnly rather than to Optional so
+    // the field is not merely excused but closed.
+    const READ_ONLY = 1, MANDATORY = 7;
+    this.after('READ', [StationSupplierMappings, StationSupplierMappings.drafts,
+                        FlightSupplierMappings, FlightSupplierMappings.drafts], (data) => {
+        for (const row of (Array.isArray(data) ? data : [data])) {
+            if (!row) continue;
+            row.purchaseFieldControl = row.self_supplied === true ? READ_ONLY : MANDATORY;
+        }
+    });
+
     // =======================================================================
     // 3. STATION TO SUPPLIER AND CONTRACT LINE
     // =======================================================================
@@ -100,6 +127,9 @@ module.exports = cds.service.impl(async function () {
         const row = req.data;
         await checkWindow(req, row);
         await checkIntoPlaneCases(req, row);
+        // The station map carries the contract, so its arm of the check is
+        // the one that requires a contract line.
+        await checkSupplyArrangement(req, row, true);
 
         // CAR402. THE RULE THAT REPLACED THE SERIAL NUMBER. A station and
         // carrier may name as many suppliers as it likes - that is the point
@@ -213,6 +243,9 @@ module.exports = cds.service.impl(async function () {
         const row = req.data;
         await checkWindow(req, row);
         await checkIntoPlaneCases(req, row);
+        // FALSE: a flight row overrides who fuels, not what the fuel is
+        // bought on, so it has no contract columns to require or to refuse.
+        await checkSupplyArrangement(req, row, false);
         if (row.flight_number) req.data.flight_number = String(row.flight_number).toUpperCase().trim();
 
         // CAR404. One flight out of one station under one carrier has one
@@ -370,6 +403,97 @@ module.exports = cds.service.impl(async function () {
         if (agent && self) {
             req.error(400, 'CAR411: an into-plane agent is named while the airline is marked as '
                 + 'self-fuelling. A self-fuelled station has no agent to bill.', 'into_plane_agent_ID');
+        }
+    }
+
+
+    /**
+     * CAR412, CAR414, CAR415, CAR416. WHAT A SELF-SUPPLIED ROW MUST AND MUST
+     * NOT CARRY - the requirement that used to be @mandatory in the schema.
+     *
+     * WHY IT MOVED HERE, 9 Dec 2026. supplier, contract and contract_line_item
+     * were @mandatory on db/mapping-tables.cds, and self-supply makes all
+     * three empty. CAP RUNS INPUT VALIDATION BEFORE ANY HANDLER, so leaving
+     * them mandatory would have meant the user ticks "self-supplied", presses
+     * save, and the framework refuses the row for a missing supplier that the
+     * tick is precisely the reason for - with no handler ever reached to
+     * explain it and nothing on screen to fix. The requirement is CONDITIONAL,
+     * so it has to live somewhere that can read the condition.
+     *
+     * THE CONVERSE IS REFUSED TOO, and that is not symmetry for its own sake.
+     * A self-supplied row carrying a vendor and a contract line is TWO
+     * ANSWERS to "what does S/4 post": the flag routes it to a stock
+     * transport order while the contract line says buy it from somebody. The
+     * posting would pick one and the screen would show the other. The screens
+     * disable those fields, so this only fires on a direct API call or a row
+     * that predates the flag - which is exactly when nobody is watching.
+     */
+    async function checkSupplyArrangement(req, row, hasContract) {
+        const self = row.self_supplied === true;
+
+        if (!self) {
+            // CAR412. The old @mandatory, restated where the flag is visible.
+            if (!row.supplier_ID) {
+                req.error(400, 'CAR412: name the fuel supplier, or tick "airline supplies the fuel '
+                    + 'from its own bulk storage" if there is no supplier to name.', 'supplier_ID');
+                return;
+            }
+            // CAR414. A contract line is how the fuel gets bought, so it is
+            // required on exactly the rows where fuel IS bought. Only the
+            // station map carries one: a flight row overrides who fuels, not
+            // what the fuel is bought on.
+            if (hasContract && (!row.contract_ID || !row.contract_line_item)) {
+                req.error(400, 'CAR414: fuel bought from a supplier needs a contract and a contract '
+                    + 'line item, so the posting knows which commitment it calls off.',
+                    !row.contract_ID ? 'contract_ID' : 'contract_line_item');
+            }
+            return;
+        }
+
+        // CAR415. Self-supplied, so none of the purchase side applies.
+        if (row.supplier_ID) {
+            req.error(400, 'CAR415: this row says the airline supplies the fuel from its own bulk '
+                + 'storage, so it cannot also name a fuel supplier. Clear the supplier, or untick '
+                + 'self-supplied.', 'supplier_ID');
+            return;
+        }
+        if (hasContract && (row.contract_ID || row.contract_line_item)) {
+            req.error(400, 'CAR415: self-supplied fuel is not bought on a supplier contract. Clear '
+                + 'the contract and line item, or untick self-supplied.',
+                row.contract_ID ? 'contract_ID' : 'contract_line_item');
+            return;
+        }
+
+        // CAR416. THE SELF-SUPPLY TWIN OF CAR407, and reported rather than
+        // refused for the same reason: the mapping is legitimate, it is the
+        // master data behind it that is not ready. A stock transport order
+        // has to be issued FROM somewhere, and that somewhere is a bulk
+        // storage location at this station. Without one the mapping saves and
+        // the first uplift against it has no source plant - which surfaces as
+        // a posting failure at the wing, hours later, to somebody who cannot
+        // fix it. Said here instead.
+        if (row.airport_ID) {
+            const airport = await SELECT.one.from('fuelsphere.MASTER_AIRPORTS')
+                .columns('iata_code').where({ ID: row.airport_ID });
+            const iata = airport && airport.iata_code;
+            if (iata) {
+                // location_type: 'BULK' - ADDED 9 Dec 2026 AND THE CHECK DID
+                // NOT WORK WITHOUT IT. Every station in the seed carries a
+                // DEFUEL tank and a TEMP tank, so an unfiltered count was
+                // never zero and CAR416 could not fire at any station in the
+                // system - a guard that read as built and was unreachable.
+                // A stock transport order is issued out of a BULK tank farm;
+                // a defuel holding tank is not one, and neither is a temp
+                // tank holding fuel off another tail.
+                const tanks = await SELECT.from('fuelsphere.STORAGE_LOCATION')
+                    .columns('code').where({ station_code: iata, is_active: true,
+                                             location_type: 'BULK' });
+                if (!tanks.length) {
+                    req.info(200, 'CAR416: ' + iata + ' has no active bulk storage location, '
+                        + 'so a self-supplied uplift there will have no plant to issue the fuel '
+                        + 'from. Add the storage location before the first uplift.');
+                }
+            }
         }
     }
 

@@ -41,6 +41,7 @@
 const cds = require('@sap/cds');
 const { SELECT, UPDATE, INSERT } = cds.ql;
 const M = require('./s4-fuel-posting-mapper');
+const FS = require('./fuel-source');
 
 const LOG = cds.log('s4-posting');
 const REMOTE_SERVICE = 'ZFS_FUEL_POSTING_SRV';
@@ -537,6 +538,41 @@ async function postInvoiceTicketsToS4(invoiceID) {
  *  - auto-post after a new ticket is saved (draft activation = CREATE on the active entity)
  *  - bound action postToS4 for manual retry (declared in srv/s4-fuel-posting.cds)
  */
+/**
+ * IS THIS UPLIFT DRAWN FROM THE AIRLINE'S OWN STORAGE?
+ *
+ * Added 9 Dec 2026 with self-supply, and it closes a hole that was open from
+ * the day uplift_source was added: register() hooked after CREATE on every
+ * ticket with NO REGARD FOR WHERE THE FUEL CAME FROM, so a ticket drawn out of
+ * the airline's own tank raised a VENDOR PURCHASE ORDER and a vendor goods
+ * receipt against a supplier who never sold anything. That is not a cosmetic
+ * fault: it commits against a contract and creates a liability to pay.
+ *
+ * READ FROM THE STORED ROW, not from req.data. A ticket can be created with
+ * uplift_source defaulted and never mentioned in the payload, and the default
+ * is SUPPLIER - so judging the request would send every defaulted self-supply
+ * ticket down the purchase path, which is the exact bug being fixed.
+ */
+async function upliftSourceOf(ID) {
+    const row = await SELECT.one.from('fuelsphere.FUEL_TICKETS')
+        .columns('uplift_source').where({ ID });
+    return row ? row.uplift_source : null;
+}
+
+/**
+ * NOT A PURCHASE, SO NOT THIS PATH - AND THERE ARE NOW TWO OF THEM.
+ *
+ * This asked `=== 'STORAGE'` until 9 Dec 2026, when a THIRD source arrived
+ * the same day. A code comparison would have sent every BULK ticket straight
+ * back down the purchase path - the identical hole, re-opened within hours of
+ * being closed, and invisible because the guard above it still read as though
+ * it were doing its job. The question the guard actually means is "is this a
+ * purchase", and that is the question srv/lib/fuel-source.js answers.
+ */
+async function isSelfSupplied(ID) {
+    return FS.isOwnStock(await upliftSourceOf(ID));
+}
+
 function register(srv, entityName = 'FuelTickets') {
     const entity = srv.entities[entityName];
     if (!entity) throw new Error(`[s4-posting] ${srv.name} has no entity ${entityName}`);
@@ -545,6 +581,42 @@ function register(srv, entityName = 'FuelTickets') {
         if (mode() === 'off') return;
         const ID = (result && result.ID) || (req.data && req.data.ID);
         if (!ID) return;
+
+        // ---- SELF-SUPPLIED FUEL DOES NOT GO DOWN THIS PATH --------------
+        //
+        // The documents are different and so is the accounting: a stock
+        // transport order, a goods issue out of the storage plant and a goods
+        // receipt as expense, against one plant to another - not a purchase
+        // order and a vendor receipt. Running the purchase path here would
+        // post a commitment to a supplier who sold nothing.
+        //
+        // SKIPPED, AND SAID OUT LOUD. The STO/GI/GR integration is not built
+        // yet, and the honest thing is to leave the s4_* fields EMPTY - which
+        // is true, nothing was posted - and tell the person who saved the
+        // ticket, rather than write a status that implies a document exists.
+        // A silent skip would read on screen exactly like a posting that
+        // worked.
+        const source = await upliftSourceOf(ID);
+        if (FS.isOwnStock(source)) {
+            LOG.info(`Ticket ${ID} draws on own stock (uplift_source ${source}): `
+                + 'the purchase-order path is skipped.');
+            // TWO SOURCES, TWO DIFFERENT TRUE STATEMENTS. A temp-tank
+            // re-uplift is COMPLETE when the ticket saves - the ledger moved
+            // and no S/4 document was ever due - while a bulk uplift is
+            // WAITING for three documents nothing posts yet. One message for
+            // both would have to be vague enough to cover a finished posting
+            // and a missing one, and the reader cannot tell which they have.
+            req.info(FS.needsStockTransport(source)
+                ? 'Ticket saved. This uplift is drawn from the airline own bulk storage, so it '
+                  + 'posts a stock transport order, a goods issue and a goods receipt as expense '
+                  + 'rather than a purchase order. That posting is not yet automated - the S/4 '
+                  + 'references stay empty until it is.'
+                : 'Ticket saved. This uplift is drawn from a temp storage location, so the fuel '
+                  + 'was already owned and already valued: the tank balance has been drawn down '
+                  + 'and there is no S/4 purchase document to post.');
+            return;
+        }
+
         try {
             const fields = await postTicketToS4(ID);
             Object.assign(result, fields); // save response already carries the S/4 numbers
@@ -565,6 +637,23 @@ function register(srv, entityName = 'FuelTickets') {
     srv.on('postToS4', entity, async (req) => {
         const ID = keyOf(req.params);
         if (mode() === 'off') return req.error(409, 'S/4HANA posting is switched off (FS_S4_POSTING_MODE=off)');
+        // REFUSED RATHER THAN QUIETLY DOING THE WRONG THING. The button posts
+        // a purchase order and a vendor goods receipt, and this ticket has no
+        // vendor. Pressing it would create a liability to a supplier who sold
+        // nothing - so it stops here, and says which documents this uplift
+        // actually needs.
+        const src = await upliftSourceOf(ID);
+        if (FS.isOwnStock(src)) {
+            return req.error(409, FS.needsStockTransport(src)
+                ? 'This uplift is drawn from the airline own bulk storage, so there is no purchase '
+                  + 'order to raise and no vendor to receive from. It needs a stock transport '
+                  + 'order, a goods issue and a goods receipt as expense, which is not yet '
+                  + 'automated.'
+                : 'This uplift is drawn from a temp storage location. The fuel was bought and '
+                  + 'valued when it first came in, so there is no purchase order to raise and '
+                  + 'nothing further to post - the tank balance was drawn down when the ticket '
+                  + 'was saved.');
+        }
         await postTicketToS4(ID);
         return SELECT.one.from(entity, ID);
     });

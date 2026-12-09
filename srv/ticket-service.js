@@ -11,6 +11,7 @@ const { deriveTicketMeasurement, fieldReader, applyDensityFieldControl } = requi
 const { isMassUom } = require('./lib/fuel-uom');
 const { postTicketUplift } = require('./lib/rob-uplift');
 const { postStorageUplift } = require('./lib/storage-uplift');
+const FS = require('./lib/fuel-source');
 const { ensureDeliveryForTicket } = require('./lib/ticket-delivery');
 const { applyTicketBilling } = require('./lib/ticket-billing');
 const { applyTicketEmissions } = require('./lib/carbon-emissions');
@@ -212,13 +213,12 @@ module.exports = class TicketService extends cds.ApplicationService {
             const d = req.data;
             if (d.uplift_source === undefined && d.storage_location_code === undefined) return;
 
-            if (d.uplift_source === 'SUPPLIER') {
+            if (FS.isPurchase(d.uplift_source)) {
                 d.storage_location = null;
                 d.storage_location_ID = null;
                 d.storage_location_code = null;
                 return;
             }
-            if (d.uplift_source !== 'STORAGE') return;
 
             if (d.storage_location_code) {
                 const loc = await SELECT.one.from('fuelsphere.STORAGE_LOCATION')
@@ -241,6 +241,33 @@ module.exports = class TicketService extends cds.ApplicationService {
                         + 'uplifted back onto an aircraft. Pick a TEMP location.',
                         'storage_location_code');
                 }
+
+                // ---- THE SOURCE AND THE TANK HAVE TO AGREE, 9 Dec 2026 ---
+                //
+                // TWO NON-PURCHASE SOURCES NOW EXIST AND THEY POST
+                // DIFFERENTLY: a temp-tank re-uplift moves nothing in S/4 and
+                // draws the valuation ledger down, a bulk uplift posts a
+                // goods issue against a stock transport order and touches the
+                // ledger not at all. The tank decides which of those is
+                // physically true, so a mismatch is not a preference - one of
+                // the two halves of the posting would be wrong, and it would
+                // be wrong silently, in the books rather than on the screen.
+                if (FS.needsStockTransport(d.uplift_source)
+                        && loc.location_type !== 'BULK') {
+                    return req.error(400, `TKT446: ${loc.code} is a ${loc.location_type} tank. `
+                        + 'An uplift from bulk storage is issued out of a BULK tank farm on a '
+                        + 'stock transport order - pick a bulk location, or set the fuel source '
+                        + 'to the temp storage location this tank is.',
+                        'storage_location_code');
+                }
+                if (FS.isTempStorage(d.uplift_source) && loc.location_type === 'BULK') {
+                    return req.error(400, `TKT447: ${loc.code} is a BULK tank farm. Fuel drawn `
+                        + 'from it moves on a stock transport order and a goods issue, not as a '
+                        + 'temp-tank re-uplift - set the fuel source to the bulk storage '
+                        + 'location.',
+                        'storage_location_code');
+                }
+
                 d.storage_location_ID = loc.ID;
                 d.storage_location_code = loc.code;
             }
@@ -254,9 +281,36 @@ module.exports = class TicketService extends cds.ApplicationService {
         // same rate, because the fuel was never re-purchased.
         this.before('SAVE', FuelTickets, async (req) => {
             const d = req.data;
-            if (d.uplift_source !== 'STORAGE') return;
+            // TEMP TANKS ONLY, AND THE OTHER TWO SOURCES ARE SKIPPED FOR
+            // DIFFERENT REASONS. A supplier uplift was never in this ledger:
+            // the fuel is bought at the wing. A BULK uplift is not either -
+            // the stock sits in S/4 as plant stock and the goods issue is
+            // what moves it, so drawing a FuelSphere valuation layer down as
+            // well would count the same fuel out twice, once in each system.
+            if (!FS.isTempStorage(d.uplift_source)) return;
             const res = await postStorageUplift(cds.transaction(req), d);
             if (res && res.error) return req.error(400, res.error, 'storage_location_code');
+        });
+
+
+        // ---- AND THE STO TRACKER, WHICH READS THIS TICKET ----------------
+        //
+        // The goods issue, the goods receipt and the actual uplifted quantity
+        // all live on the ticket, so a tracker row is only as current as the
+        // last ticket write. Same reasoning as the order hook and same
+        // wrapping: a reporting derivation must never refuse a ticket save.
+        this.after(['CREATE', 'UPDATE'], FuelTickets, async (data, req) => {
+            const rows = (Array.isArray(data) ? data : [data]).filter(Boolean);
+            const orders = new Set(rows.map(r => r && r.order_ID).filter(Boolean));
+            for (const orderID of orders) {
+                try {
+                    const { derive } = require('./lib/sto-tracker');
+                    await derive(cds.transaction(req), orderID);
+                } catch (e) {
+                    cds.log('sto-tracker').warn(
+                        `the STO tracker row for order ${orderID} could not be derived`, e);
+                }
+            }
         });
 
         // WP-17: the metered side of the reconciliation is the sum of the

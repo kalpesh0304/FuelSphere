@@ -1072,6 +1072,35 @@ annotate PlanningService.DesignatedSuppliers with @(
         },
 
         LineItem #FlightBlock: [
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 -----------------
+            //
+            // THE ANSWER TO "HOW DO WE SHOW SELF HERE", and it is deliberately
+            // TWO columns rather than the word Self written into the supplier
+            // name. Three reasons, in order of how much they cost to get
+            // wrong:
+            //
+            //   1. A LITERAL IN A NAME COLUMN CANNOT BE FILTERED. The mode is
+            //      in the view and in the mapping app's SelectionFields, so
+            //      "every self-supplied station" is a filter. Searching a
+            //      name column for the string Self would also match a
+            //      supplier called Selfridge Aviation.
+            //   2. THE ALTERNATIVE NEEDED A VENDOR RECORD. Putting Self in
+            //      the supplier ASSOCIATION means a MASTER_SUPPLIERS row for
+            //      the airline, which then appears in every supplier value
+            //      help and is selectable as a fuel supplier - which it is
+            //      not. db/mapping-tables.cds already recorded that ruling
+            //      for into_plane_agent_name on 7 Oct; this follows it.
+            //   3. THE BLANKS BELOW NEED EXPLAINING. Supplier code, SAP
+            //      vendor number and fuel contract are all legitimately
+            //      EMPTY on a self-supplied row - there is no vendor and no
+            //      contract to post against - and empty reads as missing
+            //      data. The mode in front of them is what makes the blanks
+            //      deliberate instead of suspicious.
+            //
+            // So the supplier columns are left exactly as they were, empty
+            // under self-supply, and these two say why.
+            { Value: fuel_supply_mode,          Label: 'Fuel supply',     ![@UI.Importance]: #High },
+            { Value: fuel_supplier_name,        Label: 'Fuel supplied by', ![@UI.Importance]: #High },
             { Value: supplier.supplier_name,    Label: 'Supplier',        ![@UI.Importance]: #High },
             // THE CODE BESIDE THE NAME, both blocks. Asked for 2 Oct 2026:
             // the contract number read clearly on screen while the supplier
@@ -1118,6 +1147,35 @@ annotate PlanningService.DesignatedSuppliers with @(
         // because the flight's origin is elsewhere on the page.
         LineItem #StationBlock: [
             { Value: station_code,              Label: 'Station',         ![@UI.Importance]: #High },
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 -----------------
+            //
+            // THE ANSWER TO "HOW DO WE SHOW SELF HERE", and it is deliberately
+            // TWO columns rather than the word Self written into the supplier
+            // name. Three reasons, in order of how much they cost to get
+            // wrong:
+            //
+            //   1. A LITERAL IN A NAME COLUMN CANNOT BE FILTERED. The mode is
+            //      in the view and in the mapping app's SelectionFields, so
+            //      "every self-supplied station" is a filter. Searching a
+            //      name column for the string Self would also match a
+            //      supplier called Selfridge Aviation.
+            //   2. THE ALTERNATIVE NEEDED A VENDOR RECORD. Putting Self in
+            //      the supplier ASSOCIATION means a MASTER_SUPPLIERS row for
+            //      the airline, which then appears in every supplier value
+            //      help and is selectable as a fuel supplier - which it is
+            //      not. db/mapping-tables.cds already recorded that ruling
+            //      for into_plane_agent_name on 7 Oct; this follows it.
+            //   3. THE BLANKS BELOW NEED EXPLAINING. Supplier code, SAP
+            //      vendor number and fuel contract are all legitimately
+            //      EMPTY on a self-supplied row - there is no vendor and no
+            //      contract to post against - and empty reads as missing
+            //      data. The mode in front of them is what makes the blanks
+            //      deliberate instead of suspicious.
+            //
+            // So the supplier columns are left exactly as they were, empty
+            // under self-supply, and these two say why.
+            { Value: fuel_supply_mode,          Label: 'Fuel supply',     ![@UI.Importance]: #High },
+            { Value: fuel_supplier_name,        Label: 'Fuel supplied by', ![@UI.Importance]: #High },
             { Value: supplier.supplier_name,    Label: 'Supplier',        ![@UI.Importance]: #High },
             // THE CODE BESIDE THE NAME, both blocks. Asked for 2 Oct 2026:
             // the contract number read clearly on screen while the supplier
@@ -1168,6 +1226,20 @@ annotate PlanningService.DesignatedSuppliers with {
     supplier_contract        @title: 'Fuel Contract';
     supplier_performs_uplift @title: 'Supplier Performs Uplift';
     self_fuelled             @title: 'Airline Fuels From Its Own Tanks';
+
+    // ---- THE SELF-SUPPLY PAIR, 9 Dec 2026 ----------------------------
+    //
+    // ONE AXIS OVER FROM into_plane_mode BELOW, and the two must not be read
+    // as the same fact. into_plane_mode says WHO PUTS THE FUEL IN THE WING;
+    // fuel_supply_mode says WHOSE FUEL IT IS. A station can read SELF on one
+    // and THIRD_PARTY on the other - our fuel, somebody else's truck - which
+    // is a real arrangement and was unrecordable before today.
+    self_supplied            @title: 'Airline Supplies The Fuel'
+                             @Common.QuickInfo: 'The fuel is drawn from the airline own bulk storage rather than bought from a supplier, so S/4 posts a stock transport order, a goods issue and a goods receipt as expense instead of a purchase order and a vendor receipt. Maintained on the mappings, never typed here.';
+    fuel_supply_mode         @title: 'Fuel Supply'
+                             @Common.QuickInfo: 'SELF if the fuel comes from the airline own bulk storage, SUPPLIER if it is bought from the mapped supplier. This is a different question from Into-Plane, which is about who puts it in the wing: a station can be SELF on one and THIRD_PARTY on the other.';
+    fuel_supplier_name       @title: 'Fuel Supplied By'
+                             @Common.QuickInfo: 'Who the fuel comes from: the supplier name, or Self for the airline own bulk storage. Where this reads Self, the supplier code, SAP vendor number and fuel contract beside it are empty BY DESIGN - there is no vendor to post against.';
     into_plane_mode          @title: 'Into-Plane'
                              @Common.QuickInfo: 'Which arrangement fuels this flight: SUPPLIER if the fuel supplier does it, THIRD_PARTY if a separate agent does, SELF if the airline fuels from its own tanks. Maintained on the mappings, never typed here.';
     into_plane_agent_name    @title: 'Into-Plane Agent'

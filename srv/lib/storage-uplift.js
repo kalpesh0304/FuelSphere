@@ -113,6 +113,19 @@ async function postStorageUplift(db, ticket) {
             + 'aircraft. A TEMP location is the one that holds fuel for re-uplift.' };
     }
 
+    // A SECOND GUARD BEHIND THE ONE IN ticket-service, NOT INSTEAD OF IT.
+    // The caller already refuses this pair (TKT446/TKT447) and a bulk tank
+    // should never arrive here - but this function is what writes the
+    // valuation ledger, and bulk stock has no layers in it. Reaching this
+    // line means the caller was bypassed, and the honest outcome then is a
+    // refusal rather than TKT445 complaining that a tank holding millions of
+    // litres is empty.
+    if (loc.location_type === 'BULK') {
+        return { error: `TKT447: ${code} is a BULK tank farm. Its stock is issued on a stock `
+            + 'transport order and a goods issue, and is not valued layer by layer in '
+            + 'FuelSphere - so there is nothing here to draw down.' };
+    }
+
     // ---- what the tank is holding, oldest first ----------------------
     const layers = await db.run(SELECT.from(BALANCES)
         .where({ valuation_method: 'FIFO', storage_location: code,

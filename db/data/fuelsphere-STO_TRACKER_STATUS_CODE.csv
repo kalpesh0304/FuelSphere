@@ -1,0 +1,11 @@
+code;name;description;sort;created_at;created_by;modified_at;modified_by
+PENDING_STO;STO not raised;The order is supplied from own bulk storage and no stock transport order exists for it yet. Every row sits here until the S/4 STO integration is built.;5;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+CREATED;Created;The stock transport order was created in S/4 from the fuel order, and the flight is still ahead.;10;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+AWAITING;Awaiting uplift;The flight date has arrived and no fuel ticket has been captured yet.;20;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+TICKETED;Ticket received;A fuel ticket has been captured and no goods movement has posted against it.;30;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+GI_POSTED;GI posted;The goods issue (movement type 351) has posted out of the supplying plant.;40;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+GR_POSTED;GR posted;The goods receipt (movement type 101) has posted as expense into the aircraft.;50;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+INVOICE_PEND;Invoice pending;The goods receipt has posted and the into-plane or royalty accrual is still open.;60;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+CLOSED;Closed;Goods receipt posted, delivery completed and no accrual outstanding. Nobody needs to look at it again.;70;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+ERROR;Error;An S/4 posting failed. The message is kept verbatim on the row.;80;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER
+CANCELLED;Cancelled;The flight was cancelled or the fuel order withdrawn, so the STO item is deleted or closed.;90;2026-12-09T00:00:00Z;SEED_STO_TRACKER;2026-12-09T00:00:00Z;SEED_STO_TRACKER

@@ -17,6 +17,7 @@
 using { fuelsphere as db } from '../db/schema';
 // Planned / Supplementary, and the order_category it fills - db/order-category.cds.
 using { fuelsphere as cat } from '../db/order-category';
+using { fuelsphere as dfl } from '../db/defuel';
 
 @path: '/odata/v4/orders'
 @impl: './order-service.js'
@@ -55,7 +56,43 @@ service FuelOrderService {
         // Virtual elements for UI criticality coloring
         virtual null as statusCriticality   : Integer,
         virtual null as priorityCriticality : Integer,
-        virtual null as canSubmit           : Boolean @UI.Hidden
+        virtual null as canSubmit           : Boolean @UI.Hidden,
+
+        // ---- WHO FUELS THIS ORDER, READ FROM THE MAPPINGS, 9 Dec 2026 ---
+        //
+        // ASKED FOR IN THESE WORDS: "in tab station and supplier - it should
+        // have additional fields into-plane agent details based on the
+        // mapping apps data".
+        //
+        // VIRTUAL, NOT STORED, and that is the whole design. Copying the
+        // agent onto the order at creation would freeze an arrangement that
+        // the mapping apps go on maintaining: change the agent at a station
+        // and every open order would still name the old one, with no way to
+        // tell a stale copy from a deliberate override. These read through
+        // resolveDesignation at READ time - THE SAME RESOLUTION the posting
+        // and the ticket screen use - so all three name one agent or none.
+        virtual null as intoPlaneMode         : String(12),
+        virtual null as intoPlaneAgentName    : String(100),
+        virtual null as intoPlaneAgentCode    : String(20),
+        virtual null as intoPlaneContractNo   : String(40),
+        virtual null as intoPlaneContractLine : String(5),
+
+        // WHAT THE MAPPINGS SAY THE SUPPLY SOURCE SHOULD BE, beside what
+        // this order actually says. fuel_supply_source is the user's choice
+        // and is stored; this is the mapping's answer, and showing both is
+        // how somebody sees that an order was raised against a supplier at a
+        // station configured to supply itself. Neither corrects the other.
+        virtual null as mappedSupplyMode      : String(8),
+        virtual null as mappedFuelSupplier    : String(100),
+
+        // ---- WHAT SELF-SUPPLY CLOSES ON THIS SCREEN ---------------------
+        //
+        // 1 ReadOnly, 3 Optional. A virtual integer rather than a static
+        // @Common.FieldControl: #ReadOnly, because supplier and contract both
+        // carry a value help and Fiori renders the F4 on a statically
+        // read-only field and then refuses to open it. Same mechanism as
+        // densityFieldControl below in this file.
+        virtual null as supplyFieldControl    : Integer @UI.Hidden
     } actions {
         /**
          * Capture a supplier's fuel ticket against THIS order.
@@ -428,6 +465,42 @@ service FuelOrderService {
     // ========================================================================
     // REFERENCE DATA (Read-only from Master Data)
     // ========================================================================
+
+    // ---- WHY THESE TWO SIT DOWN HERE, 9 Dec 2026 -----------------------
+    //
+    // THEY WERE FIRST PUT ABOVE FuelOrders AND THAT BROKE DRAFTS, silently.
+    // An entity declaration between an annotation and its entity CAPTURES
+    // THAT ANNOTATION: @odata.draft.enabled and @cds.redirection.target both
+    // belonged to FuelOrders, the first inserted entity swallowed them, and
+    // FuelOrders lost draft support altogether. Nothing in the model said so
+    // - it compiled - and the failure surfaced as FuelOrders.drafts being
+    // undefined when srv/order-service.js registered a handler on it.
+    //
+    // Value helps belong with the other value helps anyway. The lesson is the
+    // general one: never introduce a declaration between an annotation and
+    // the thing it annotates.
+
+    // ---- THE TWO SELF-SUPPLY CODE LISTS, 9 Dec 2026 --------------------
+    //
+    // A CDS ENUM REACHES OData AS A PLAIN STRING and Fiori gives a string a
+    // text box, so the field offering a choice of two would be one somebody
+    // typed SUPPLIER into. A dropdown needs a COLLECTION to read, which is
+    // what these are. The enum stays the contract the service validates
+    // against; these are the lists the screens offer.
+    //
+    // THE SAME LIST THE TICKET USES for uplift_source - not a parallel one.
+    // The order says what it intends to draw on and the ticket says what it
+    // drew on, and those two have to be comparable without translating one
+    // vocabulary into the other.
+    @readonly
+    entity UpliftSources as projection on dfl.UPLIFT_SOURCE_CODE;
+
+    // READ-ONLY FIELD, AND STILL A LIST. sto_status is filled by S/4 and
+    // never typed, so no entry help is wanted - but the orders list has to be
+    // FILTERABLE by it, and a filter on a plain string is a text box somebody
+    // types CREATED into and gets an empty result from.
+    @readonly
+    entity StoStatuses as projection on dfl.STO_STATUS_CODE;
 
     @readonly
     entity Airports as projection on db.MASTER_AIRPORTS {

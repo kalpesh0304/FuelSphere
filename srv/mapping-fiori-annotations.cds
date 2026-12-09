@@ -180,10 +180,19 @@ annotate MappingService.StationSupplierMappings with @(
             Title          : { Value: airport.iata_code },
             Description    : { Value: supplier.supplier_name }
         },
-        SelectionFields: [ airport_ID, carrier_carrier_code, supplier_ID, fuel_type, into_plane_mode, is_active ],
+        SelectionFields: [ airport_ID, carrier_carrier_code, supplier_ID, fuel_type, fuel_supply_mode, into_plane_mode, is_active ],
         LineItem: [
             { Value: airport.iata_code,             Label: 'Airport' },
             { Value: carrier_carrier_code,          Label: 'Carrier code' },
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 -----------------
+            //
+            // BEFORE the supplier column, not after it, because it tells the
+            // reader how to read the next three cells. A self-supplied row
+            // has an empty supplier, vendor number and contract line, and
+            // without this in front of them those blanks are
+            // indistinguishable from a half-finished mapping.
+            { Value: fuel_supply_mode,              Label: 'Fuel supply' },
+            { Value: fuel_supplier_name,            Label: 'Fuel supplied by' },
             { Value: supplier.supplier_name,        Label: 'Supplier' },
             { Value: supplier.s4_vendor_no,         Label: 'SAP supplier no' },
             { Value: contract.s4_contract_number,   Label: 'SAP contract no' },
@@ -215,6 +224,14 @@ annotate MappingService.StationSupplierMappings with @(
             Data: [
                 { Value: airport_ID,           Label: 'Airport' },
                 { Value: carrier_carrier_code, Label: 'Carrier code' },
+                // ---- THE TICK, AND THE THREE FIELDS IT CLOSES -----------
+                //
+                // IT SITS ABOVE THEM DELIBERATELY. The three below are
+                // disabled by it, and a control placed after the fields it
+                // governs reads as an afterthought - the user fills in a
+                // supplier, then finds the tick that makes the work pointless.
+                { Value: self_supplied,        Label: 'Airline supplies the fuel from its own bulk storage' },
+                { Value: fuel_supply_mode,     Label: 'Resolved as' },
                 { Value: supplier_ID,          Label: 'Supplier' },
                 { Value: contract_ID,          Label: 'Contract' },
                 { Value: contract_line_item,   Label: 'Contract line item' },
@@ -249,8 +266,19 @@ annotate MappingService.StationSupplierMappings with @(
             ]
         },
 
+        // WHAT POSTS TO S/4 IS BLANK ON A SELF-SUPPLIED ROW, and that was
+        // asked for in those words. All four fields below read through
+        // supplier and contract, both of which are empty under self-supply,
+        // so the card empties ITSELF - nothing here is hidden conditionally.
+        //
+        // fuel_supply_mode LEADS THE CARD for that exact reason. An empty
+        // card with no explanation is the failure mode this whole change set
+        // is avoiding; one word at the top turns four blanks from "somebody
+        // has not finished this" into "there is nothing to post to a vendor,
+        // because we supplied it".
         FieldGroup #SupplierS4: {
             Data: [
+                { Value: fuel_supply_mode,            Label: 'Fuel supply' },
                 { Value: supplier.s4_vendor_no,       Label: 'SAP supplier no' },
                 { Value: contract.contract_number,    Label: 'Contract' },
                 { Value: contract.s4_contract_number, Label: 'SAP contract no' },
@@ -263,9 +291,19 @@ annotate MappingService.StationSupplierMappings with @(
 annotate MappingService.StationSupplierMappings with {
     airport_ID           @title: 'Airport' @Common.FieldControl: #Mandatory;
     carrier_carrier_code @title: 'Carrier code' @Common.FieldControl: #Mandatory;
-    supplier_ID          @title: 'Supplier' @Common.FieldControl: #Mandatory;
-    contract_ID          @title: 'Contract' @Common.FieldControl: #Mandatory;
-    contract_line_item   @title: 'Contract line item' @Common.FieldControl: #Mandatory;
+    // ---- THESE THREE WERE STATICALLY #Mandatory UNTIL 9 Dec 2026 ------
+    //
+    // They are now governed by purchaseFieldControl, which returns Mandatory
+    // on the supplier path - so nothing is relaxed for the rows that have
+    // always needed them - and ReadOnly when self_supplied is ticked.
+    //
+    // A STATIC #ReadOnly WOULD NOT HAVE WORKED HERE. All three carry a value
+    // help, and Fiori renders the F4 on a statically read-only field and then
+    // refuses to open it: a picker nobody can click. The dynamic control is
+    // the fix this codebase already applied to aircraft_reg and density.
+    supplier_ID          @title: 'Supplier' @Common.FieldControl: purchaseFieldControl;
+    contract_ID          @title: 'Contract' @Common.FieldControl: purchaseFieldControl;
+    contract_line_item   @title: 'Contract line item' @Common.FieldControl: purchaseFieldControl;
     fuel_type            @title: 'Fuel type'
                          @Common.QuickInfo: 'The S/4 material this mapping covers, e.g. JETA1. It joins the uniqueness key: one default vendor per fuel type, per station, at a time. Leave it empty and the row answers for any fuel.';
     valid_from           @title: 'Valid from' @Common.FieldControl: #Mandatory;
@@ -285,7 +323,37 @@ annotate MappingService.StationSupplierMappings with {
                      @Common.QuickInfo: 'Which of the three arrangements this row describes. Derived from the two flags and the agent, so it cannot disagree with them. Empty means not yet decided.';
     into_plane_agent_name  @title: 'Into-plane agent'
                      @Common.QuickInfo: 'The name the flight screens show: the supplier under case 1, the agent under case 2, and the word Self under case 3.';
+
+    // ---- SELF-SUPPLY, 9 Dec 2026 --------------------------------------
+    //
+    // SAY WHAT IT IS NOT. The neighbouring tick, self_fuelled, is one word
+    // away and means something else entirely - who puts the fuel in the wing,
+    // not whose fuel it is - and the pair is the likeliest thing on this
+    // screen to be ticked in error. The QuickInfo is where that gets said,
+    // because the labels alone cannot carry it.
+    self_supplied    @title: 'Airline supplies the fuel from its own bulk storage'
+                     @Common.QuickInfo: 'The fuel is drawn from the airline own bulk storage, so there is no vendor and nothing is bought at the wing: S/4 posts a stock transport order, a goods issue and a goods receipt as expense. Supplier, contract and contract line are closed and stay empty. This is NOT the same as "airline fuels from its own tanks" below, which is about who operates the truck while the fuel is still bought from a supplier.';
+    fuel_supply_mode @title: 'Fuel supply'
+                     @Common.QuickInfo: 'SELF if the fuel comes from the airline own bulk storage, SUPPLIER if it is bought from the mapped supplier. Derived from the tick, so it cannot disagree with it.';
+    fuel_supplier_name @title: 'Fuel supplied by'
+                     @Common.QuickInfo: 'Who the fuel comes from, as the flight screens show it: the supplier name, or Self for the airline own bulk storage.';
+    purchaseFieldControl @UI.Hidden;
 }
+
+// TICKING THE BOX HAS TO REDRAW THE FIELDS IT CLOSES.
+//
+// WITHOUT THIS THE SCREEN LIES. purchaseFieldControl, fuel_supply_mode and
+// fuel_supplier_name are all computed on READ, so a tick changes the stored
+// flag and NOTHING on screen: the supplier field stays open and mandatory,
+// the resolved mode still reads SUPPLIER, and the user saves a row whose
+// appearance contradicts it. The side effect is what asks for the re-read.
+annotate MappingService.StationSupplierMappings with @(
+    Common.SideEffects #SelfSupplyToggled: {
+        SourceProperties: [ self_supplied ],
+        TargetProperties: [ 'purchaseFieldControl', 'fuel_supply_mode', 'fuel_supplier_name',
+                            'supplier_ID', 'contract_ID', 'contract_line_item' ]
+    }
+);
 
 // ===========================================================================
 // 4. FLIGHT TO SUPPLIER
@@ -299,11 +367,20 @@ annotate MappingService.FlightSupplierMappings with @(
             Title          : { Value: flight_number },
             Description    : { Value: supplier.supplier_name }
         },
-        SelectionFields: [ flight_number, airport_ID, carrier_carrier_code, supplier_ID, into_plane_mode, is_active ],
+        SelectionFields: [ flight_number, airport_ID, carrier_carrier_code, supplier_ID, fuel_supply_mode, into_plane_mode, is_active ],
         LineItem: [
             { Value: flight_number,          Label: 'Flight no' },
             { Value: airport.iata_code,      Label: 'Airport' },
             { Value: carrier_carrier_code,   Label: 'Carrier code' },
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 -----------------
+            //
+            // AHEAD OF THE SUPPLIER COLUMNS, because it is what tells a
+            // reader how to read them. A self-supplied flight shows an empty
+            // supplier and an empty vendor number, and those two blanks are
+            // otherwise indistinguishable from a mapping somebody abandoned
+            // half-done.
+            { Value: fuel_supply_mode,       Label: 'Fuel supply' },
+            { Value: fuel_supplier_name,     Label: 'Fuel supplied by' },
             { Value: supplier.supplier_name, Label: 'Supplier' },
             { Value: supplier.s4_vendor_no,  Label: 'SAP supplier no' },
             // ---- WHO PUTS IT IN THE WING, added 7 Oct 2026 --------------
@@ -328,6 +405,14 @@ annotate MappingService.FlightSupplierMappings with @(
                 { Value: flight_number,          Label: 'Flight no' },
                 { Value: airport_ID,             Label: 'Airport' },
                 { Value: carrier_carrier_code,   Label: 'Carrier code' },
+                // ---- THE TICK, ABOVE THE FIELD IT CLOSES ---------------
+                //
+                // The flight map carries NO CONTRACT COLUMNS - a flight-level
+                // row overrides who fuels the flight, not what the fuel is
+                // bought on - so self-supply closes the supplier alone here,
+                // where on the station map it closes three fields.
+                { Value: self_supplied,          Label: 'Airline supplies the fuel from its own bulk storage' },
+                { Value: fuel_supply_mode,       Label: 'Resolved as' },
                 { Value: supplier_ID,            Label: 'Supplier' },
                 { Value: supplier.s4_vendor_no,  Label: 'SAP supplier no' },
                 { Value: valid_from,             Label: 'Valid from' },
@@ -365,7 +450,13 @@ annotate MappingService.FlightSupplierMappings with {
     flight_number        @title: 'Flight no' @Common.FieldControl: #Mandatory;
     airport_ID           @title: 'Airport' @Common.FieldControl: #Mandatory;
     carrier_carrier_code @title: 'Carrier code' @Common.FieldControl: #Mandatory;
-    supplier_ID          @title: 'Supplier' @Common.FieldControl: #Mandatory;
+    // WAS STATICALLY #Mandatory UNTIL 9 Dec 2026. The control returns
+    // Mandatory on the supplier path, so nothing is relaxed for the rows that
+    // have always needed a supplier, and ReadOnly when self_supplied is
+    // ticked. Not a static #ReadOnly: this field has a value help, and Fiori
+    // renders the F4 on a statically read-only field and then will not open
+    // it - the picker-nobody-can-click bug aircraft_reg already shipped once.
+    supplier_ID          @title: 'Supplier' @Common.FieldControl: purchaseFieldControl;
     valid_from           @title: 'Valid from' @Common.FieldControl: #Mandatory;
     valid_to             @title: 'Valid to';
     is_active            @title: 'Active';
@@ -383,7 +474,36 @@ annotate MappingService.FlightSupplierMappings with {
                      @Common.QuickInfo: 'Which of the three arrangements this row describes. Derived from the two flags and the agent, so it cannot disagree with them. Empty means not yet decided.';
     into_plane_agent_name  @title: 'Into-plane agent'
                      @Common.QuickInfo: 'The name the flight screens show: the supplier under case 1, the agent under case 2, and the word Self under case 3.';
+
+    // ---- SELF-SUPPLY, 9 Dec 2026 --------------------------------------
+    //
+    // THE QUICKINFO CARRIES THE DISTINCTION THE LABELS CANNOT. self_fuelled
+    // sits two fields below this one and means something else: who operates
+    // the truck, while the fuel is still bought from a supplier. This one
+    // means the fuel is ours. They are the likeliest pair on this screen to
+    // be confused, and ticking the wrong one changes which documents S/4
+    // posts - so the difference is spelled out rather than implied.
+    self_supplied    @title: 'Airline supplies the fuel from its own bulk storage'
+                     @Common.QuickInfo: 'The fuel is drawn from the airline own bulk storage, so there is no vendor and nothing is bought at the wing: S/4 posts a stock transport order, a goods issue and a goods receipt as expense. The supplier field is closed and stays empty. This is NOT the same as "airline fuels from its own tanks" below, which is about who operates the truck while the fuel is still bought from a supplier.';
+    fuel_supply_mode @title: 'Fuel supply'
+                     @Common.QuickInfo: 'SELF if the fuel comes from the airline own bulk storage, SUPPLIER if it is bought from the mapped supplier. Derived from the tick, so it cannot disagree with it.';
+    fuel_supplier_name @title: 'Fuel supplied by'
+                     @Common.QuickInfo: 'Who the fuel comes from, as the flight screens show it: the supplier name, or Self for the airline own bulk storage.';
+    purchaseFieldControl @UI.Hidden;
 }
+
+// TICKING THE BOX HAS TO REDRAW THE FIELD IT CLOSES - see the station map's
+// copy of this annotation for why. All three targets are computed on READ, so
+// without the side effect the flag changes and the screen does not: the
+// supplier stays open and mandatory and the resolved mode still reads
+// SUPPLIER, under a tick that says otherwise.
+annotate MappingService.FlightSupplierMappings with @(
+    Common.SideEffects #SelfSupplyToggled: {
+        SourceProperties: [ self_supplied ],
+        TargetProperties: [ 'purchaseFieldControl', 'fuel_supply_mode', 'fuel_supplier_name',
+                            'supplier_ID' ]
+    }
+);
 
 // ===========================================================================
 // THE VALUE HELPS

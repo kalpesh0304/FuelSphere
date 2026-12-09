@@ -23,6 +23,7 @@ const {
     assertOrderableForFlight,
     reportRegisterError
 } = require('./lib/aircraft-register');
+const FS = require('./lib/fuel-source');
 const {
     DEFAULT_VOLUME_UOM,
     resolveDefaultVolumeUom,
@@ -109,6 +110,139 @@ module.exports = class FuelOrderService extends cds.ApplicationService {
                     default:       item.priorityCriticality = 0;
                 }
             });
+        });
+
+
+        // ===================================================================
+        // WHO FUELS THIS ORDER, AND WHAT SELF-SUPPLY CLOSES
+        // ===================================================================
+        //
+        // Fills the virtual elements declared on FuelOrders in
+        // srv/order-service.cds. Three jobs in one pass over the rows:
+        //
+        //   1. the into-plane agent details, read from the mapping tables
+        //      through resolveDesignation - THE SAME RESOLUTION the S/4
+        //      posting and the ticket screen use, because a screen and a
+        //      payload naming different agents is a defect this codebase has
+        //      already paid for on the supplier side three times over;
+        //   2. what the mappings say the supply source should be, beside what
+        //      the order actually says, so a mismatch is visible rather than
+        //      silently overridden;
+        //   3. the field control that closes supplier and contract when this
+        //      order is self-supplied.
+        //
+        // EVERY VIRTUAL IS SET ON EVERY ROW, including to null. A virtual
+        // element the handler skips is DROPPED FROM THE RESPONSE and the
+        // client logs "invalid segment" against the annotation reading it -
+        // the open_amount bug from the credit memo work, one app over.
+        //
+        // ONE RESOLVE PER ROW AND NO MORE. A list of orders is read a page at
+        // a time, and the resolver reads a view, so this is bounded by the
+        // page size rather than by the table. Rows with neither a station nor
+        // a flight resolve nothing and skip the call entirely.
+        const READ_ONLY = 1, OPTIONAL = 3;
+        this.after(['READ'], [FuelOrders, FuelOrders.drafts], async (data) => {
+            const rows = (Array.isArray(data) ? data : [data]).filter(Boolean);
+            if (!rows.length) return;
+            const { resolveDesignation } = require('./lib/designation-resolver');
+
+            for (const row of rows) {
+                // Always set, never left undefined - see above.
+                row.intoPlaneMode = null;
+                row.intoPlaneAgentName = null;
+                row.intoPlaneAgentCode = null;
+                row.intoPlaneContractNo = null;
+                row.intoPlaneContractLine = null;
+                row.mappedSupplyMode = null;
+                row.mappedFuelSupplier = null;
+
+                // SELF closes the purchase side. Driven by the order's OWN
+                // stored choice and not by the mapping: the mapping is a
+                // default, and an order deliberately raised against a
+                // supplier at a self-supplying station must stay editable.
+                // ANY NON-PURCHASE SOURCE CLOSES IT, not one named code -
+                // see srv/lib/fuel-source.js. A temp-tank order has no vendor
+                // either.
+                row.supplyFieldControl =
+                    FS.isOwnStock(row.fuel_supply_source) ? READ_ONLY : OPTIONAL;
+
+                if (!row.station_code && !row.flight_number) continue;
+
+                // AS AT THE REQUESTED DATE, NEVER TODAY. A mapping is
+                // time-bounded, and an order for next week resolved against
+                // today's arrangement would name the agent who is being
+                // replaced. requested_date is the order's own date.
+                const asOf = row.requested_date
+                    || (row.created_at ? String(row.created_at).slice(0, 10) : null);
+                if (!asOf) continue;
+
+                let r;
+                try {
+                    r = await resolveDesignation({
+                        flightNumber: row.flight_number || null,
+                        stationCode: row.station_code || null,
+                        asOfDate: asOf,
+                        carrierCode: row.carrier_code || null
+                    });
+                } catch (e) {
+                    // A READ MUST NOT FAIL BECAUSE MASTER DATA IS INCOMPLETE.
+                    // These are informational columns beside the order's own
+                    // stored fields; if the mapping cannot be read the order
+                    // still has to open, with the agent block empty.
+                    continue;
+                }
+                if (!r || !r.resolved || !r.row) continue;
+                const d = r.row;
+
+                row.intoPlaneMode = d.into_plane_mode || null;
+                row.intoPlaneAgentName = d.into_plane_agent_name || null;
+                row.intoPlaneContractLine = d.into_plane_contract_line_item || null;
+                row.mappedSupplyMode = d.fuel_supply_mode || null;
+                row.mappedFuelSupplier = d.fuel_supplier_name || null;
+
+                // The agent's code and the handling contract number live on
+                // the masters the view associates to, so they are read rather
+                // than carried - the view holds the keys, not the text.
+                if (d.into_plane_agent_ID) {
+                    const a = await SELECT.one.from('fuelsphere.MASTER_SUPPLIERS')
+                        .columns('supplier_code').where({ ID: d.into_plane_agent_ID });
+                    row.intoPlaneAgentCode = (a && a.supplier_code) || null;
+                }
+                if (d.into_plane_contract_ID) {
+                    const c = await SELECT.one.from('fuelsphere.MASTER_CONTRACTS')
+                        .columns('contract_number').where({ ID: d.into_plane_contract_ID });
+                    row.intoPlaneContractNo = (c && c.contract_number) || null;
+                }
+            }
+        });
+
+
+        // ===================================================================
+        // THE STO TRACKER FOLLOWS THIS ORDER
+        // ===================================================================
+        //
+        // RE-DERIVED ON SAVE, BECAUSE THERE IS NO SCHEDULER. The tracker row
+        // is a derivation held in a table (db/sto-tracker.cds explains why),
+        // and the only moments anything re-derives it are a write to the
+        // order, a write to its ticket, and somebody pressing Refresh.
+        //
+        // WRAPPED, AND DELIBERATELY SO. A tracker row is a REPORT; the fuel
+        // order is the business document. A derivation that threw - on
+        // incomplete master data, on a mapping nobody has configured - must
+        // not refuse the order save that caused it, because then a reporting
+        // app would be able to stop operations.
+        this.after(['CREATE', 'UPDATE'], FuelOrders, async (data, req) => {
+            const rows = (Array.isArray(data) ? data : [data]).filter(Boolean);
+            for (const row of rows) {
+                if (!row.ID) continue;
+                try {
+                    const { derive } = require('./lib/sto-tracker');
+                    await derive(cds.transaction(req), row.ID);
+                } catch (e) {
+                    cds.log('sto-tracker').warn(
+                        `the STO tracker row for order ${row.ID} could not be derived`, e);
+                }
+            }
         });
 
         this.after(['READ'], [FuelDeliveries, FuelDeliveries.drafts], (data) => {
@@ -591,6 +725,33 @@ module.exports = class FuelOrderService extends cds.ApplicationService {
         this.before('SAVE', FuelOrders, async (req) => {
             const orderId = req.data.ID;
             if (!orderId) return;
+
+            // ---- SELF-SUPPLY LEAVES NO VENDOR BEHIND, 9 Dec 2026 --------
+            //
+            // ASKED FOR IN THESE WORDS: "If it is selected as self then keep
+            // the supplier related fields in station and supplier section
+            // blank or NA."
+            //
+            // THE FIELD CONTROL IS NOT ENOUGH ON ITS OWN. It closes the two
+            // fields, which stops somebody TYPING a supplier - it does not
+            // remove one that was already there. An order raised against a
+            // vendor and later switched to Self would keep the vendor,
+            // display it on the Station and Supplier card, and read as an
+            // order that is both bought and self-supplied.
+            //
+            // CLEARED RATHER THAN REFUSED, because switching an existing
+            // order to self-supply is a legitimate thing to do - a tank came
+            // back into service - and refusing it would leave the user to
+            // clear two read-only fields they can no longer edit.
+            if (FS.isOwnStock(req.data.fuel_supply_source)) {
+                if (req.data.supplier_ID || req.data.contract_ID) {
+                    req.info(`Fuel supply source is ${FS.label(req.data.fuel_supply_source)}, so `
+                        + 'the supplier and contract have been cleared - there is no vendor to '
+                        + 'buy from.');
+                }
+                req.data.supplier_ID = null;
+                req.data.contract_ID = null;
+            }
 
             const since = await draftOpenedAt(orderId);
             const rescue = async (nav, entity) => {

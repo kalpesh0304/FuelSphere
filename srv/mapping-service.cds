@@ -53,6 +53,24 @@ service MappingService {
     @odata.draft.enabled
     entity StationSupplierMappings as projection on map.STATION_SUPPLIER_MAP {
         *,
+        // ---- WHAT SELF-SUPPLY DISABLES, 9 Dec 2026 ------------------
+        //
+        // A VIRTUAL INTEGER AND NOT @Common.FieldControl: #ReadOnly, which is
+        // the mistake this codebase has already made once and paid for. A
+        // static #ReadOnly on a field that also has a VALUE HELP produces a
+        // picker nobody can open: Fiori renders the F4 and then refuses every
+        // click. The supplier and contract fields are exactly that shape, so
+        // the control has to be a value the service computes per row - 1 for
+        // ReadOnly, 3 for Optional - the same mechanism densityFieldControl
+        // and tailFieldControl already use.
+        //
+        // ALWAYS SET, never left undefined. A virtual element the handler
+        // skips is DROPPED FROM THE RESPONSE, and the client then logs
+        // "invalid segment" against the annotation that points at it. The
+        // after-READ handler in mapping-service.js sets it on every row of
+        // both the active and the draft entity.
+        virtual null as purchaseFieldControl : Integer @UI.Hidden,
+
         airport  : redirected to Airports,
         carrier  : redirected to Carriers,
         supplier : redirected to Suppliers,
@@ -72,6 +90,12 @@ service MappingService {
     @odata.draft.enabled
     entity FlightSupplierMappings as projection on map.FLIGHT_SUPPLIER_MAP {
         *,
+        // The same control as the station map, governing the supplier alone -
+        // a flight row has no contract columns to disable. See the comment on
+        // StationSupplierMappings above for why this is not a static
+        // #ReadOnly.
+        virtual null as purchaseFieldControl : Integer @UI.Hidden,
+
         airport  : redirected to Airports,
         carrier  : redirected to Carriers,
         supplier : redirected to Suppliers,

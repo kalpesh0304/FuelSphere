@@ -115,11 +115,17 @@ service DefuelService {
      * DEFUEL tank (awaiting vendor return, no uplift out) or a TEMP one
      * (held for re-uplift). The user chooses the destination knowing which
      * it is, rather than discovering it when an uplift is refused later.
+     *
+     * BULK TANK FARMS ARE EXCLUDED, 9 Dec 2026. Their stock is valued by S/4
+     * as plant stock and DFL433 refuses a defuel into one, so offering them
+     * here would be a picker whose entries fail on save - the exact
+     * "discovering it later" this projection was written to avoid. A WHERE
+     * rather than a client-side filter, so it holds for every consumer.
      */
-    @readonly entity Locations as projection on db.STORAGE_LOCATION {
+    @readonly entity Locations as select from db.STORAGE_LOCATION {
         ID, code, description, station_code, location_type,
         capacity_kg, is_active
-    };
+    } where location_type <> 'BULK';
 
     /**
      * The flights a defuel can be referenced to.

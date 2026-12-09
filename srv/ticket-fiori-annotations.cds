@@ -312,7 +312,15 @@ annotate TicketService.FuelTickets with @(
                   ![@UI.Importance]: #High,
                   // ASKED FOR ONLY WHEN IT APPLIES. On a supplier uplift this
                   // is a field inviting an answer the service then clears.
-                  ![@UI.Hidden]: { $edmJson: { $Ne: [{ $Path: 'uplift_source' }, 'STORAGE'] } } }
+                  //
+                  // STATED AS "HIDE WHEN IT IS A PURCHASE", NOT "SHOW WHEN IT
+                  // IS STORAGE". The second phrasing was here until 9 Dec
+                  // 2026 and it hid the field from the BULK source the same
+                  // day that source was added - a tank farm that cannot be
+                  // named on the screen that needs it. Written this way the
+                  // expression covers every non-purchase source, including
+                  // the next one.
+                  ![@UI.Hidden]: { $edmJson: { $Eq: [{ $Path: 'uplift_source' }, 'SUPPLIER'] } } }
             ]
         },
 
@@ -399,6 +407,33 @@ annotate TicketService.FuelTickets with @(
                 { Value: s4_po_item,          Label: 'PO item' },
                 { Value: s4_po_quantity,      Label: 'PO quantity' },
                 { Value: s4_po_unit,          Label: 'PO unit' },
+                // ---- THE SELF-SUPPLY ARM, 9 Dec 2026 ----------------
+                //
+                // ASKED FOR IN THESE WORDS: "In Fuel uplift / ticket - need
+                // additional fields STO No. STO Status, GR Number GI Number".
+                //
+                // THE GOODS RECEIPT WAS ALREADY HERE and is deliberately NOT
+                // duplicated. It is the same material document field in S/4
+                // on both paths - only the movement type and the account
+                // assignment differ - so a second GR column would be two
+                // names for one document and every report would have to
+                // coalesce them.
+                //
+                // WHICH ARM APPLIES IS SAID BY uplift_source, which sits on
+                // the capture card above. On the supplier path the three
+                // below are empty and the purchase order is filled; on the
+                // self path the reverse. Neither is ever filled on both, so
+                // each is NA exactly when it does not apply.
+                //
+                // THE STO NUMBER IS A COPY of the order's, and the STATUS is
+                // READ THROUGH THE ORDER rather than copied at all - one STO
+                // per order, so a status column on the ticket would be a
+                // second place for S/4's answer to go stale.
+                { Value: s4_sto_number,       Label: 'Stock transport order' },
+                { Value: s4_sto_item,         Label: 'STO item' },
+                { Value: order.sto_status,    Label: 'STO status' },
+                { Value: s4_gi_number,        Label: 'Goods issue' },
+                { Value: s4_gi_year,          Label: 'GI year' },
                 { Value: s4_gr_number,        Label: 'Goods receipt' },
                 { Value: s4_gr_year,          Label: 'GR year' },
                 { Value: s4_invoice_number,   Label: 'S/4 supplier invoice' },
@@ -795,6 +830,13 @@ annotate TicketService.FuelTickets with {
     s4_po_unit           @readonly;
     s4_gr_number         @readonly;
     s4_gr_year           @readonly;
+    // THE SAME RULING AS THE FIFTEEN ABOVE, 5 Nov 2026: these record what S/4
+    // answered. A typeable document number invites recording a document that
+    // does not exist, and nothing would ever reconcile against it.
+    s4_sto_number        @readonly;
+    s4_sto_item          @readonly;
+    s4_gi_number         @readonly;
+    s4_gi_year           @readonly;
     s4_invoice_number    @readonly;
     s4_invoice_year      @readonly;
     s4_invoice_amount    @readonly;
@@ -819,8 +861,14 @@ annotate TicketService.FuelTickets with {
                          @Common.QuickInfo: 'As the purchase order carries it, which is not always what the ticket says - a kilogram ticket against a contract in litres is converted by S/4 using the density.';
     s4_po_unit           @title: 'PO Unit';
     s4_gr_number         @title: 'Goods Receipt'
-                         @Common.QuickInfo: 'Movement type 101, posted with the purchase order. Open it with MB03 - the year is part of the key.';
+                         @Common.QuickInfo: 'Movement type 101 against the purchase order on the supplier path, or the expense receipt into the aircraft on the self-supply path. Open it with MB03 - the year is part of the key.';
     s4_gr_year           @title: 'GR Year';
+    s4_sto_number        @title: 'STO No.'
+                         @Common.QuickInfo: 'The stock transport order this uplift drew on, raised on the fuel order. Empty on an uplift from a supplier, which calls off a purchase order instead. Open it with ME23N.';
+    s4_sto_item          @title: 'STO Item';
+    s4_gi_number         @title: 'GI Number'
+                         @Common.QuickInfo: 'The goods issue that took this fuel out of the bulk storage plant against the stock transport order. One per uplift, because one order STO can be drawn down by several uplifts. Open it with MB03 - the year is part of the key.';
+    s4_gi_year           @title: 'GI Year';
     s4_invoice_number    @title: 'S/4 Supplier Invoice'
                          @Common.QuickInfo: 'Posted from the Invoices app, not on ticket save: the invoice follows the supplier''s document. Distinct from the FuelSphere invoice number above, which is the document being verified.';
     s4_invoice_year      @title: 'S/4 Invoice Year';

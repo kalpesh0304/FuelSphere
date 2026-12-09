@@ -83,6 +83,51 @@ extend db.FUEL_TICKETS with {
     s4_gr_number         : String(10);
     s4_gr_year           : String(4);
 
+    // ---- THE SELF-SUPPLY ARM, 9 Dec 2026 ----------------------------------
+    //
+    // WHICH ARM RUNS IS DECIDED BY uplift_source (db/defuel.cds), not by
+    // whichever fields happen to be filled. SUPPLIER posts a purchase order
+    // and a vendor goods receipt - s4_po_number and s4_gr_number above.
+    // STORAGE posts neither: the fuel is already the airline's, so there is
+    // nothing to buy and no vendor to receive from. It posts a GOODS ISSUE
+    // out of the bulk storage plant against the order's stock transport
+    // order, and then the goods receipt above as EXPENSE into the aircraft.
+    //
+    // s4_gr_number IS SHARED BY BOTH ARMS and that is deliberate. It is the
+    // same material document field in S/4 either way, only the movement type
+    // and the account assignment differ, so a second GR column would be two
+    // names for one document and every report would have to coalesce them.
+    //
+    // THE STO NUMBER IS A COPY, held read-only. The owning column is
+    // FUEL_ORDERS.s4_sto_number - one STO per order - and this is the number
+    // this particular uplift was issued against, so a ticket can be traced to
+    // its STO without walking up the association. A ticket raised at a tail
+    // with no order carries none, which is a real state and not a gap.
+    s4_sto_number        : String(10);
+    s4_sto_item          : String(5);
+
+    // The goods issue, which unlike the STO IS per ticket: one order's STO
+    // can be drawn down by several uplifts, and each draw is its own material
+    // document. The year is part of the key in S/4 for the same reason it is
+    // on the goods receipt above - a material document number is unique only
+    // within its year, so MB03 needs both.
+    s4_gi_number         : String(10);
+    s4_gi_year           : String(4);
+
+    // ---- THE ACCOUNTING DOCUMENT THE GOODS RECEIPT RAISED -----------------
+    //
+    // A MATERIAL DOCUMENT AND AN FI DOCUMENT ARE TWO DIFFERENT NUMBERS, and
+    // the STO tracker asks for the second: s4_gr_number above is what MB03
+    // opens, this is what FB03 opens, and a controller reconciling the
+    // expense needs the one that hit the ledger.
+    //
+    // NULL ON EVERY ROW TODAY, exactly as s4_fi_posting_date below is.
+    // ZFS_FUEL_POSTING_SRV does not return it. The column exists so the
+    // handler has somewhere to put it the day it does, and so the tracker can
+    // report how many goods receipts it cannot tie to an accounting document
+    // rather than leaving the field blank and unexplained.
+    s4_gr_accounting_doc : String(10);
+
     // ---- step 3: the supplier invoice -------------------------------------
     //
     // POSTED FROM THE INVOICES APP, NOT ON TICKET SAVE. Decision of 13 Oct

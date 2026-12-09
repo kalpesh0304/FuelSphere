@@ -208,6 +208,25 @@ annotate FuelOrderService.FuelOrders with @(
             Label: 'Order Details',
             Data: [
                 { Value: order_category, Label: 'Order Type' },
+                // ---- WHERE THIS ORDER'S FUEL COMES FROM, 9 Dec 2026 -----
+                //
+                // ASKED FOR HERE SPECIFICALLY: "In Order details section
+                // provide a field (fuel supply source) with dropdown (Self
+                // and Supplier)".
+                //
+                // A DROPDOWN BECAUSE IT HAS A CODE LIST BEHIND IT, not
+                // because the type is an enum. An enum reaches OData as a
+                // plain string and Fiori gives a string a TEXT BOX - the
+                // field offering a choice of two would be one somebody typed
+                // SUPPLIER into, and mistyped. UpliftSources is the
+                // collection the picker reads, and it is the SAME list the
+                // fuel ticket reads for uplift_source.
+                //
+                // IT SITS SECOND, directly under the order type, because it
+                // decides what the rest of the page means: which supplier
+                // fields apply, and whether S/4 sees a purchase order or a
+                // stock transport order.
+                { Value: fuel_supply_source, Label: 'Fuel Supply Source' },
                 { Value: order_number, Label: 'Order Number' },
                 { Value: requested_date, Label: 'Requested Date' },
                 { Value: requested_time, Label: 'Requested Time' },
@@ -226,16 +245,57 @@ annotate FuelOrderService.FuelOrders with @(
         },
 
         // Field Group: Station & Supplier
+        //
+        // ---- WHAT SELF-SUPPLY DOES TO THIS CARD, 9 Dec 2026 -------------
+        //
+        // ASKED FOR IN THESE WORDS: "If it's selected as self then keep the
+        // supplier related fields in station and supplier section blank or
+        // NA", and "it should have additional fields into-plane agent details
+        // based on the mapping apps data".
+        //
+        // THE FIVE SUPPLIER FIELDS EMPTY THEMSELVES. All five read THROUGH
+        // the supplier and contract associations, and a self-supplied order
+        // carries neither, so there is nothing to hide conditionally - the
+        // card goes blank on its own. What it needed was not hiding but
+        // EXPLAINING, which is why the supply source leads the card: five
+        // blanks with nothing above them read as an order somebody failed to
+        // finish, and the one word turns them into "there is no vendor,
+        // because we are supplying it".
+        //
+        // THE INTO-PLANE BLOCK IS VIRTUAL and resolved at READ through the
+        // mapping tables - see srv/order-service.cds. It is NOT copied onto
+        // the order, because the mapping apps go on maintaining it: a frozen
+        // copy would name last month's agent with no way to tell a stale
+        // value from a deliberate one.
         FieldGroup#StationSupplier: {
             Label: 'Station & Supplier',
             Data: [
                 { Value: station_code, Label: 'Station Code' },
                 { Value: airport.airport_name, Label: 'Airport' },
+                { Value: fuel_supply_source, Label: 'Fuel Supply Source' },
                 { Value: supplier.supplier_name, Label: 'Supplier' },
                 { Value: supplier.supplier_code, Label: 'Supplier code' },
                 { Value: supplier.s4_vendor_no,  Label: 'SAP supplier no' },
                 { Value: supplier.supplier_type, Label: 'Supplier Type' },
-                { Value: contract.contract_number, Label: 'Contract' }
+                { Value: contract.contract_number, Label: 'Contract' },
+
+                // WHAT THE MAPPINGS SAY, beside what this order says. An
+                // order raised against a supplier at a station configured to
+                // supply itself is not refused - there are good reasons for
+                // it, a tank out of service being the obvious one - but it
+                // should be VISIBLE rather than silent.
+                { Value: mappedSupplyMode,   Label: 'Mapped supply source' },
+                { Value: mappedFuelSupplier, Label: 'Mapped fuel supplier' },
+
+                // ---- INTO-PLANE, FROM THE MAPPING APPS ------------------
+                { Value: intoPlaneMode,         Label: 'Into-plane arrangement' },
+                { Value: intoPlaneAgentName,    Label: 'Into-plane agent' },
+                { Value: intoPlaneAgentCode,    Label: 'Into-plane agent code' },
+                { Value: intoPlaneContractNo,   Label: 'Handling contract' },
+                // "It is not sufficient to map the contract, the contract
+                // line item level should also be mapped" - 19 Oct 2026. The
+                // service PO has to know which line it calls off.
+                { Value: intoPlaneContractLine, Label: 'Handling contract line item' }
             ]
         },
 
@@ -265,9 +325,27 @@ annotate FuelOrderService.FuelOrders with @(
         },
 
         // Field Group: S/4HANA & External References
+        // ---- THE TWO ARMS OF THIS CARD, 9 Dec 2026 ----------------------
+        //
+        // ASKED FOR IN THESE WORDS: "S/4 Hana references tab should have
+        // additional fields STO No. STO Status ... These fields will be NA in
+        // case of uplift from supplier. these will be filled only in case of
+        // uplift by Self."
+        //
+        // NA IS WHAT AN EMPTY FIELD MEANS HERE, and it is produced rather
+        // than written. The purchase order is filled on the supplier path and
+        // the stock transport order on the self path, and NEITHER IS EVER
+        // FILLED ON BOTH - so each arm is empty exactly when it does not
+        // apply. Hiding the inapplicable arm was the alternative and it is
+        // worse: the card would change shape between orders, and a reader
+        // cannot tell a hidden section from an absent one.
+        //
+        // The supply source leads the card for the same reason it leads the
+        // station card - it is what tells the reader which arm to read.
         FieldGroup#S4References: {
             Label: 'S/4HANA & External References',
             Data: [
+                { Value: fuel_supply_source, Label: 'Fuel Supply Source' },
                 { Value: s4_po_number, Label: 'Purchase Order' },
                 { Value: s4_po_item, Label: 'PO Item' },
                 { Value: dispatch_fuel_order_id, Label: 'Dispatch Order ID' }
@@ -2155,3 +2233,100 @@ annotate FuelOrderService.FuelTickets with {
         }
     );
 };
+
+// ===========================================================================
+// SELF-SUPPLY: THE DROPDOWN, THE STO, AND WHAT A TICK CLOSES - 9 Dec 2026
+// ===========================================================================
+
+annotate FuelOrderService.FuelOrders with {
+
+    // ---- THE DROPDOWN -----------------------------------------------------
+    //
+    // ValueListWithFixedValues, so it renders as a SELECT and not as a
+    // dialog: two values do not deserve a pop-up with a search field.
+    //
+    // THE STORED CODES AND THE LABELS DIFFER, and that is deliberate. The
+    // codes were deployed in October, carry seeded rows, and are what
+    // postStorageUplift and the harnesses read. Renaming them to match a
+    // screen label would break all three to change a word that the code
+    // list's own name column already changes - STORAGE reads as "Temp storage
+    // location" and BULK as "Bulk storage location".
+    fuel_supply_source @title: 'Fuel Supply Source'
+        @Common.QuickInfo: 'Where this order draws its fuel. Supplier: bought from the mapped fuel supplier, and S/4 sees a purchase order and a goods receipt. Bulk storage location: the airline own stock at a tank farm, and S/4 sees a stock transport order, a goods issue and a goods receipt as expense. Temp storage location: fuel that came off another aircraft, already owned and already valued, so there is no S/4 purchase document at all.'
+        @Common.ValueListWithFixedValues: true
+        @Common.ValueList: {
+            CollectionPath: 'UpliftSources',
+            Parameters: [
+                { $Type: 'Common.ValueListParameterInOut',
+                  LocalDataProperty: fuel_supply_source, ValueListProperty: 'code' },
+                { $Type: 'Common.ValueListParameterDisplayOnly', ValueListProperty: 'name' }
+            ]
+        };
+
+    // ---- THE STOCK TRANSPORT ORDER ---------------------------------------
+    //
+    // ALL THREE @readonly, and the decision behind that was explicit: the
+    // status is READ FROM S/4, never derived here and never typed. A typeable
+    // STO number invites recording a document that does not exist, and
+    // nothing would ever reconcile against it - the same ruling the fifteen
+    // s4_* fields on the fuel ticket took on 5 Nov.
+    //
+    // NO FIELD CONTROL IS NEEDED. None of the three carries a value help, so
+    // a static @readonly is safe here in a way it is not on the supplier
+    // field - there is no picker to render and then refuse to open.
+    @readonly s4_sto_number @title: 'STO No.'
+        @Common.QuickInfo: 'The S/4 stock transport order this fuel moves on, raised when the order is created. Empty on an order supplied by a vendor, which uses the purchase order instead.';
+    @readonly s4_sto_item   @title: 'STO Item';
+    @readonly sto_status    @title: 'STO Status'
+        @Common.QuickInfo: 'What S/4 last reported about the stock transport order: CREATED, IN_PROGRESS once a goods issue has posted against it, COMPLETED when it is fully delivered. Read from S/4, never maintained here.'
+        @Common.ValueListWithFixedValues: true
+        @Common.ValueList: {
+            CollectionPath: 'StoStatuses',
+            Parameters: [
+                { $Type: 'Common.ValueListParameterInOut',
+                  LocalDataProperty: sto_status, ValueListProperty: 'code' },
+                { $Type: 'Common.ValueListParameterDisplayOnly', ValueListProperty: 'name' }
+            ]
+        };
+
+    // ---- WHAT THE MAPPINGS SAY -------------------------------------------
+    mappedSupplyMode      @title: 'Mapped supply source'
+        @Common.QuickInfo: 'What the station and flight mappings say this order should draw on. Shown beside the order own choice so a deliberate departure from the mapping is visible rather than silent; neither corrects the other.';
+    mappedFuelSupplier    @title: 'Mapped fuel supplier';
+    intoPlaneMode         @title: 'Into-plane arrangement'
+        @Common.QuickInfo: 'Who puts the fuel in the wing under the mapping that applies: SUPPLIER if the fuel supplier does it, THIRD_PARTY if a separate agent does, SELF if the airline does. A different question from the fuel supply source, which is whose fuel it is.';
+    intoPlaneAgentName    @title: 'Into-plane agent';
+    intoPlaneAgentCode    @title: 'Into-plane agent code';
+    intoPlaneContractNo   @title: 'Handling contract';
+    intoPlaneContractLine @title: 'Handling contract line item';
+    supplyFieldControl    @UI.Hidden;
+
+    // ---- WHAT SELF-SUPPLY CLOSES ON THE ORDER -----------------------------
+    //
+    // WITHOUT THESE TWO LINES THE CONTROL DOES NOTHING. It was declared,
+    // filled on every read and named in the side effect, and none of that
+    // closes a field - the field has to POINT AT it. Caught by checking,
+    // after the rest of the item was built and working.
+    //
+    // NOT a static #ReadOnly: both carry a value help, and Fiori renders the
+    // F4 on a statically read-only field and then refuses to open it.
+    supplier_ID           @Common.FieldControl: supplyFieldControl;
+    contract_ID           @Common.FieldControl: supplyFieldControl;
+}
+
+// CHANGING THE SOURCE HAS TO REDRAW WHAT IT GOVERNS.
+//
+// WITHOUT THIS THE SCREEN LIES. Every target below is computed on READ, so
+// picking Self changes the stored field and NOTHING else: the supplier stays
+// open, the mapped columns still show the old answer, and the S/4 card still
+// points the reader at the purchase-order arm. The side effect is what asks
+// for the re-read.
+annotate FuelOrderService.FuelOrders with @(
+    Common.SideEffects #SupplySourcePicked: {
+        SourceProperties: [ fuel_supply_source ],
+        TargetProperties: [ 'supplyFieldControl', 'mappedSupplyMode', 'mappedFuelSupplier',
+                            'intoPlaneMode', 'intoPlaneAgentName', 'intoPlaneAgentCode',
+                            'intoPlaneContractNo', 'intoPlaneContractLine',
+                            'supplier_ID', 'contract_ID' ]
+    }
+);

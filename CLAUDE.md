@@ -281,8 +281,9 @@ were reported as codes until airline prefixes were excluded.
 | `CRD` | 19 | 19 | **BUILT** — supplier credit memo, 27 October 2026. New domain. `CRD401`–`CRD420` and `CRD501`, listed in `docs/design/Credit_Memo_Service.md` and in the header of `srv/credit-memo-service.js` |
 | `INT` | 10 | 1 | **DESIGNED** |
 | `CA` · `CMP` · `FPE` · `PLN` · `RA` · `SEC` | 10·12·12·10·10·12 | **0 each** | **DESIGNED** — declared in a `.cds` and executed by nothing |
-| `CAR` | 12 | 12 | **BUILT** — carrier, station-supplier and flight-supplier mapping guards. `CAR401`–`CAR411` and `CAR413`; **there is no `CAR412`**. All twelve executable. **Never listed here**, and found by the measurement below rather than by this table |
+| `CAR` | 16 | 16 | **BUILT** — carrier, station-supplier and flight-supplier mapping guards. `CAR401`–`CAR416`, now contiguous: **`CAR412` was the hole and self-supply filled it** on 9 Dec 2026, together with `CAR414`–`CAR416`. All sixteen executable, in `srv/mapping-service.js`. The four added 9 Dec 2026 are the conditional requirement that REPLACED `@mandatory` on `supplier`, `contract` and `contract_line_item`: `CAR412` a supplier is required unless the airline supplies the fuel itself, `CAR414` so are a contract and a contract line, `CAR415` a self-supplied row must not carry either, `CAR416` (reported, not refused) the station has no bulk storage location to issue from. **Why they are not in the schema:** CAP runs input validation BEFORE any handler, so a `@mandatory` supplier makes a self-supplied row permanently unsaveable — refused by the framework with nothing on screen to fix. A CONDITIONAL requirement has to live where the condition can be read |
 | `DFL` | 0 | 0 | **RESERVED 23 Oct 2026** — defuel. Prefix registered ahead of its first code, deliberately: see below |
+| `STO` | 7 | 7 | **BUILT 9 Dec 2026** — the STO Tracker (Uplift from Bulk Storage). `STO401`–`STO407`, all executable in `srv/sto-tracker-service.js`. **A NEW PREFIX AND NOT A BORROWED ONE:** these guard a stock transport order's progress, which is neither an order (`ORD`), a ticket (`TKT`) nor a posting (`INT`) — and the app is read-only except for five actions, so every code here is a refusal on one of those five. Listed below |
 
 #### Re-measured again, 23 Oct 2026, before adding `DFL`
 
@@ -300,10 +301,13 @@ the two did not measure the same thing.
 **What the measurement did find is `CAR`.** **Twelve** codes, all twelve executable, none of
 them in this table — `CAR401` to `CAR411`, and `CAR413`. **There is no `CAR412`**, which is
 worth stating because a contiguous range is what a reader assumes and this one has a hole in
-it. That is one more prefix added without §8 moving, and it is added above rather than left
+it. *(Superseded 9 Dec 2026: `CAR412` now exists, and so do `CAR414`–`CAR416`. The range is
+contiguous to `CAR416`. This paragraph is left as written because it records what the 23 Oct
+measurement found, and rewriting a measurement to match a later state is how a record stops
+being evidence — the table above is the current count.)* That is one more prefix added without §8 moving, and it is added above rather than left
 for the next re-measurement.
 
-### Defuel — `DFL4xx` / `DFL5xx` — 14 codes, all executable
+### Defuel — `DFL4xx` / `DFL5xx` — 15 codes, all executable
 
 **Registered before its first validation exists**, which is the opposite of how the ten
 unlisted prefixes arrived. `4xx` for business rules, `5xx` for technical failures.
@@ -340,23 +344,35 @@ code is deleted rather than left to fire on what is now the normal path.
 | `DFL430` | Already posted, so it cannot be posted again | **BUILT** — reverse it if the credit was agreed wrongly |
 | `DFL431` | Expected credit is negative, or exceeds what the fuel was worth | **BUILT** — a credit above the original value books a profit on fuel handed back. A keying error every time |
 | `DFL432` | A defuel would leave a later ledger balance below zero | **BUILT, 27 Oct 2026** — a defuel now posts to `ROB_LEDGER` at its own instant, so one dated before later movements lowers every balance after it. Names the movement and the shortfall. Refused, never drawn negative, as DFL426 |
+| `DFL433` | A defuel cannot be put into a BULK tank farm | **BUILT, 9 Dec 2026** — `STORAGE_LOCATION.location_type` gained a third value with uplift-from-bulk-storage, and the enum widening alone would have let a defuel land in the tank farm. Bulk stock is valued by S/4 as plant stock while a defuel writes a FuelSphere valuation layer, so fuel defuelled into it would exist in both and be issued once in each. The `Locations` picker on `DefuelService` stops offering bulk rows in the same change, so the refusal is a backstop rather than the first the user hears of it |
 | `DFL520` | The defuel no longer exists | **BUILT** — technical |
 
 **"In JS" is the honest signal**, not a count of `req.error` calls: many codes are raised through a
 shared constant, so a raise-site count undercounts. A code appearing in a `.js` file is something
 that can execute; a code appearing only in a `.cds` is a declaration.
 
-### Fuel ticket — `TKT4xx` — 5 codes, all executable
+### Fuel ticket — `TKT4xx` — 7 codes, all executable
 
 **A NEW PREFIX, added 29 Oct 2026**, and added here first because this page says an
 unlisted prefix is not a free choice. Ticket-level errors previously borrowed `EPD` and
 `INV`, which belong to delivery and invoicing — an uplift drawn from a storage tank is
 neither.
 
-**All five guard the same new thing**: an uplift whose fuel came out of a storage location
+**All seven guard the same new thing**: an uplift whose fuel came out of a storage location
 rather than from a supplier. That fuel is already owned and already valued, so it moves
 stock rather than buying it, and every one of these refusals exists to stop the ledger
 saying the airline holds fuel twice.
+
+**`TKT446` and `TKT447` arrived 9 Dec 2026 with the THIRD fuel source.** `STORAGE` had meant
+one thing since October — a TEMP tank holding fuel off another aircraft, already valued, going
+back on a wing with **no S/4 document at all**. Uplift-from-bulk-storage added `BULK`, which
+posts a stock transport order, a goods issue and a goods receipt, and the business asked for
+both on one dropdown beside `SUPPLIER`. The two post **differently**, so the source and the
+tank have to agree: a bulk uplift out of a temp tank would raise a stock transport order
+against stock S/4 has already expensed, and a temp re-uplift out of the bulk farm would draw a
+FuelSphere valuation layer down for fuel that is plant stock in S/4 — the same fuel issued
+once in each system, reconciled by nobody. Neither is a user preference; both are a posting
+that is half wrong, **silently, in the books rather than on the screen**.
 
 | Code | Description | State |
 |---|---|---|
@@ -365,6 +381,31 @@ saying the airline holds fuel twice.
 | `TKT443` | Quantity must be greater than zero | **BUILT** — a zero uplift would post two empty ledger rows |
 | `TKT444` | The location is a DEFUEL tank | **BUILT** — its fuel is staged for return to the vendor or disposal. A TEMP location is the one that holds fuel for re-uplift. This is the uplift-side twin of the rule the defuel config has always carried |
 | `TKT445` | The tank holds less than the uplift takes | **BUILT** — quotes both figures. Refused, never drawn negative: a clamped balance hides fuel that went missing |
+| `TKT446` | A bulk uplift names a tank that is not a BULK tank farm | **BUILT, 9 Dec 2026** — names the tank and its type, and offers both ways out: pick a bulk location, or set the source to the temp storage location this tank actually is |
+| `TKT447` | A temp-storage uplift names the BULK tank farm | **BUILT, 9 Dec 2026** — raised in two places. `srv/ticket-service.js` refuses it at capture; `srv/lib/storage-uplift.js` refuses it again at the draw-down, because that function is what writes the valuation ledger and bulk stock has no layers in it. Reaching the second means the first was bypassed, and the honest answer then is a refusal rather than `TKT445` reporting a tank farm as empty |
+
+### STO tracker — `STO4xx` — 7 codes, all executable
+
+**Added 9 Dec 2026 with the STO Tracker (Uplift from Bulk Storage) app.** The tracker is
+read-only except for five actions, and **four of those five can be pressed on a row where they
+mean nothing** — retry a posting that was never attempted, complete a delivery whose goods
+receipt has not posted, revise a quantity to zero. Each of those would write a FACT into a
+change log that auditors read, so every one of these codes is a refusal on an action rather
+than a validation on a field.
+
+**An action that quietly does nothing is worse than one that refuses**, which is the principle
+the whole set follows: a silent no-op leaves the change log saying a person did something they
+did not.
+
+| Code | Description | State |
+|---|---|---|
+| `STO401` | The tracker row no longer exists | **BUILT** — and it says WHY it might have gone: the row is derived from an order supplied from own bulk storage, so an order switched to a supplier stops being maintained. A bare 404 would read as data loss |
+| `STO402` | A revised STO quantity must be greater than zero | **BUILT** — and it names the right action instead: a zero-quantity stock transport order is not a cancellation, it is a document that moves nothing. Withdraw the fuel order |
+| `STO403` | A quantity revision needs a reason | **BUILT** — the change log is the only record of why a committed quantity moved, and "the quantity changed" is not a record |
+| `STO404` | Delivery cannot be completed before the goods receipt | **BUILT** — until the GR posts the fuel is in transit between plants on the books, and completing the row would take it off every open-items list while the stock is nowhere |
+| `STO405` | There is no posting to retry | **BUILT, AND IT TRAVELS AS A WARNING RATHER THAN AN ERROR.** Two measurements forced that: `req.error` rolls the request transaction back and takes the change-log row with it — so the first version told the user "the attempt is recorded in the change log" while the log held nothing — and a second transaction via `cds.tx()` inside a request handler waits for a connection the request is holding, which hung the whole harness on SQLite's single connection. So the audit row commits, the refusal travels in `req.warn` and in the returned text, and the action answers 200. **The audit surviving is the stronger of the two guarantees**, and `sto-tracker-harness` EXIT-10 is what established that the alternative did not hold |
+| `STO406` | No S/4 launchpad address is configured | **BUILT** — `FS_S4_UI_BASE` is unset, so no deep link can be built. The refusal QUOTES THE DOCUMENT NUMBERS instead, because ME23N, MB03 and FB03 are what the reader was reaching for and a URL was only the convenient way there |
+| `STO407` | The refresh limit cannot be negative | **BUILT** — technical |
 
 ### ePOD and delivery — `EPD4xx` — 17 codes, 16 executable
 

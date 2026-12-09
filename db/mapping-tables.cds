@@ -200,7 +200,14 @@ entity STATION_PLANT_MAP : cuid, db.ActiveStatus, db.AuditTrail {
 entity STATION_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
         airport            : Association to db.MASTER_AIRPORTS @mandatory;
         carrier            : Association to CARRIER_MASTER @mandatory;
-        supplier           : Association to db.MASTER_SUPPLIERS @mandatory;
+        // NOT @mandatory since 9 Dec 2026, and the reason is self_supplied
+        // below. A self-supplied row has NO VENDOR, and CAP runs input
+        // validation BEFORE any handler - so a mandatory supplier would make
+        // the row permanently unsaveable the moment somebody ticked the box,
+        // refused by the framework with nothing on screen to fix. The
+        // requirement moved to srv/mapping-service.js, which can read the
+        // flag: required unless self_supplied (CAR412).
+        supplier           : Association to db.MASTER_SUPPLIERS;
 
         // ---- COVERAGE AND DEFAULT ARE DIFFERENT FACTS -------------------
         //
@@ -262,6 +269,30 @@ entity STATION_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
         // only the into-plane side changes.
         self_fuelled       : Boolean default false;
 
+        // ---- CASE 4: THE AIRLINE'S OWN FUEL, 9 Dec 2026 -----------------
+        //
+        // A DIFFERENT AXIS FROM self_fuelled, and that is the whole reason it
+        // is a second flag rather than a widened meaning of the first.
+        // self_fuelled says WHO PUTS THE FUEL IN THE WING; this says WHOSE
+        // FUEL IT IS. The combination the pair makes expressible is a real
+        // arrangement that could not be recorded before: an airline-owned
+        // tank at a station where a third-party agent still drives the truck
+        // - our fuel, somebody else's staff.
+        //
+        // READ THE COMMENT ON self_fuelled ABOVE BEFORE CHANGING EITHER. It
+        // says in terms that "the FUEL is still bought from a supplier ... so
+        // `supplier` stays, and only the into-plane side changes". That is
+        // true of self_fuelled and FALSE of this flag, which is exactly the
+        // distinction one checkbox could not have carried.
+        //
+        // TRUE means the fuel is drawn from the airline's own bulk storage,
+        // so THERE IS NO VENDOR AT UPLIFT. Nothing is bought at the wing, so
+        // no purchase order and no vendor goods receipt: S/4 sees a stock
+        // transport order out of the storage plant, a goods issue against it,
+        // and a goods receipt as expense into the aircraft.
+        self_supplied      : Boolean default false;
+
+
         // ---- THE THREE CASES, AS ONE ANSWER -----------------------------
         //
         // CALCULATED ON READ, NOT STORED, so it cannot contradict the flags
@@ -309,11 +340,63 @@ entity STATION_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
                                     else into_plane_agent.supplier_name
                                 end;
 
+        // ---- WHERE THE FUEL COMES FROM, AS ONE ANSWER -------------------
+        //
+        // The same shape as into_plane_mode above, for the same two reasons:
+        // CALCULATED ON READ so it cannot contradict the flag it is read
+        // from, and a FILTERABLE FACT kept separate from the display name, so
+        // "show me every self-supplied station" is a filter rather than a
+        // search for a word inside a name column.
+        //
+        //   SELF      the airline's own bulk storage
+        //   SUPPLIER  bought from the mapped fuel supplier
+        //
+        // NO null CASE, unlike into_plane_mode. There, an empty row means NOT
+        // YET DECIDED and must not read as an answer. Here the supplier route
+        // is what every row has always meant, so the absence of the flag is
+        // itself the answer rather than a gap.
+        //
+        // `= true` IS LOAD-BEARING, not noise - HANA's view compiler wants a
+        // PREDICATE and fails a bare boolean with "incorrect syntax near
+        // THEN". A deployment-only failure, because every local harness runs
+        // on SQLite and passes either way. The same trap into_plane_mode
+        // documents four fields up.
+        fuel_supply_mode   : String(8) = case
+                                 when self_supplied = true then 'SELF'
+                                 else 'SUPPLIER'
+                             end;
+
+        // WHAT THE SCREENS SHOW, and why the supplier column is left empty
+        // rather than filled with the word Self.
+        //
+        // A self-supplied row has an EMPTY supplier, which is right in the
+        // database - there is no vendor - and useless on screen, where a
+        // blank reads as missing data rather than as "we supply this
+        // ourselves". The flight page's two determination tabs hit precisely
+        // this problem with into_plane_agent on 7 Oct, and the answer there
+        // was a derived name beside a mode column. This is that answer
+        // applied one axis over.
+        //
+        // 'Self' IS A LITERAL, not a supplier record, and that is the same
+        // ruling into_plane_agent_name records above. A vendor master row for
+        // the airline itself would appear in every supplier value help and be
+        // selectable as a fuel supplier, which it is not.
+        fuel_supplier_name : String(100) = case
+                                 when self_supplied = true then 'Self - own bulk storage'
+                                 else supplier.supplier_name
+                             end;
+
+
         // The contract the fuel is bought on, and the line within it. The
         // value help offers contract LINES that cover the chosen station, so
         // supplier, contract and line arrive together and cannot be mismatched.
-        contract           : Association to db.MASTER_CONTRACTS @mandatory;
-        contract_line_item : String(5) @mandatory;  // 10, 20, 30
+        //
+        // NEITHER IS @mandatory since 9 Dec 2026, same reasoning as supplier
+        // above: fuel drawn from the airline's own storage is not bought on a
+        // supplier contract, so there is no contract line to name. Required
+        // unless self_supplied, checked at save (CAR414).
+        contract           : Association to db.MASTER_CONTRACTS;
+        contract_line_item : String(5);             // 10, 20, 30
 
         // ---- WHICH FUEL THIS MAPPING IS FOR, added 19 Oct 2026 ----------
         //
@@ -359,7 +442,14 @@ entity FLIGHT_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
         flight_number : String(8) @mandatory;
         airport       : Association to db.MASTER_AIRPORTS @mandatory;
         carrier       : Association to CARRIER_MASTER @mandatory;
-        supplier      : Association to db.MASTER_SUPPLIERS @mandatory;
+        // NOT @mandatory since 9 Dec 2026, and the reason is self_supplied
+        // below. A self-supplied row has NO VENDOR, and CAP runs input
+        // validation BEFORE any handler - so a mandatory supplier would make
+        // the row permanently unsaveable the moment somebody ticked the box,
+        // refused by the framework with nothing on screen to fix. The
+        // requirement moved to srv/mapping-service.js, which can read the
+        // flag: required unless self_supplied (CAR412).
+        supplier      : Association to db.MASTER_SUPPLIERS;
 
         // THE SAME THREE AS THE STATION MAP, because a flight-level row is a
         // COMPLETE override of the station's arrangement, not just a different
@@ -397,6 +487,30 @@ entity FLIGHT_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
         // own tanks and puts it in its own wings. So `supplier` stays, and
         // only the into-plane side changes.
         self_fuelled       : Boolean default false;
+
+        // ---- CASE 4: THE AIRLINE'S OWN FUEL, 9 Dec 2026 -----------------
+        //
+        // A DIFFERENT AXIS FROM self_fuelled, and that is the whole reason it
+        // is a second flag rather than a widened meaning of the first.
+        // self_fuelled says WHO PUTS THE FUEL IN THE WING; this says WHOSE
+        // FUEL IT IS. The combination the pair makes expressible is a real
+        // arrangement that could not be recorded before: an airline-owned
+        // tank at a station where a third-party agent still drives the truck
+        // - our fuel, somebody else's staff.
+        //
+        // READ THE COMMENT ON self_fuelled ABOVE BEFORE CHANGING EITHER. It
+        // says in terms that "the FUEL is still bought from a supplier ... so
+        // `supplier` stays, and only the into-plane side changes". That is
+        // true of self_fuelled and FALSE of this flag, which is exactly the
+        // distinction one checkbox could not have carried.
+        //
+        // TRUE means the fuel is drawn from the airline's own bulk storage,
+        // so THERE IS NO VENDOR AT UPLIFT. Nothing is bought at the wing, so
+        // no purchase order and no vendor goods receipt: S/4 sees a stock
+        // transport order out of the storage plant, a goods issue against it,
+        // and a goods receipt as expense into the aircraft.
+        self_supplied      : Boolean default false;
+
 
         // ---- THE THREE CASES, AS ONE ANSWER -----------------------------
         //
@@ -444,6 +558,53 @@ entity FLIGHT_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
                                     when supplier_performs_uplift = true then supplier.supplier_name
                                     else into_plane_agent.supplier_name
                                 end;
+
+        // ---- WHERE THE FUEL COMES FROM, AS ONE ANSWER -------------------
+        //
+        // The same shape as into_plane_mode above, for the same two reasons:
+        // CALCULATED ON READ so it cannot contradict the flag it is read
+        // from, and a FILTERABLE FACT kept separate from the display name, so
+        // "show me every self-supplied station" is a filter rather than a
+        // search for a word inside a name column.
+        //
+        //   SELF      the airline's own bulk storage
+        //   SUPPLIER  bought from the mapped fuel supplier
+        //
+        // NO null CASE, unlike into_plane_mode. There, an empty row means NOT
+        // YET DECIDED and must not read as an answer. Here the supplier route
+        // is what every row has always meant, so the absence of the flag is
+        // itself the answer rather than a gap.
+        //
+        // `= true` IS LOAD-BEARING, not noise - HANA's view compiler wants a
+        // PREDICATE and fails a bare boolean with "incorrect syntax near
+        // THEN". A deployment-only failure, because every local harness runs
+        // on SQLite and passes either way. The same trap into_plane_mode
+        // documents four fields up.
+        fuel_supply_mode   : String(8) = case
+                                 when self_supplied = true then 'SELF'
+                                 else 'SUPPLIER'
+                             end;
+
+        // WHAT THE SCREENS SHOW, and why the supplier column is left empty
+        // rather than filled with the word Self.
+        //
+        // A self-supplied row has an EMPTY supplier, which is right in the
+        // database - there is no vendor - and useless on screen, where a
+        // blank reads as missing data rather than as "we supply this
+        // ourselves". The flight page's two determination tabs hit precisely
+        // this problem with into_plane_agent on 7 Oct, and the answer there
+        // was a derived name beside a mode column. This is that answer
+        // applied one axis over.
+        //
+        // 'Self' IS A LITERAL, not a supplier record, and that is the same
+        // ruling into_plane_agent_name records above. A vendor master row for
+        // the airline itself would appear in every supplier value help and be
+        // selectable as a fuel supplier, which it is not.
+        fuel_supplier_name : String(100) = case
+                                 when self_supplied = true then 'Self - own bulk storage'
+                                 else supplier.supplier_name
+                             end;
+
 
         valid_from    : Date @mandatory;
         valid_to      : Date;                       // null = open-ended

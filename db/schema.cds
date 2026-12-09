@@ -1283,6 +1283,36 @@ entity FUEL_ORDERS : cuid, AuditTrail {
         s4_po_number        : String(10);               // S/4HANA Purchase Order Number
         s4_po_item          : String(5);                // PO Line Item
 
+        // ---- THE SELF-SUPPLY ARM OF THE SAME SECTION, 9 Dec 2026 --------
+        //
+        // The two above and the three below are MUTUALLY EXCLUSIVE, and which
+        // pair is filled is decided by fuel_supply_source (db/defuel.cds).
+        // Fuel bought from a supplier is a purchase order; fuel moved out of
+        // the airline's own bulk storage is a STOCK TRANSPORT ORDER, because
+        // nothing is bought - the stock changes plant, not owner.
+        //
+        // ONE STO PER ORDER, confirmed with functional on 9 Dec 2026, which
+        // is why these sit on the order beside s4_po_number rather than on
+        // the ticket. The ticket carries a READ-ONLY copy of the number it
+        // was issued against (see db/s4-fuel-posting.cds) so an uplift can be
+        // traced to its STO without walking back up the association, and the
+        // GOODS ISSUE is per ticket, because each uplift draws separately.
+        //
+        // RAISED AT ORDER CREATION, not at uplift. The STO has to exist
+        // before a goods issue can reference it, and the order is the first
+        // point at which the quantity and the receiving station are known.
+        s4_sto_number       : String(10);               // S/4HANA Stock Transport Order (EBELN)
+        s4_sto_item         : String(5);                // STO Line Item
+
+        // READ FROM S/4, NEVER TYPED, and @readonly on every screen that
+        // shows it - the decision of 9 Dec 2026. FuelSphere stores whatever
+        // S/4 last reported: CREATED, IN_PROGRESS once a goods issue posts
+        // against it, COMPLETED when it is fully delivered. Deriving it here
+        // from our own documents would give us a second opinion about an S/4
+        // document's state, and the two would disagree the first time a goods
+        // issue was posted or reversed in S/4 directly.
+        sto_status          : String(12);               // CREATED | IN_PROGRESS | COMPLETED
+
         // Dispatch System Reference
         dispatch_fuel_order_id : String(20);            // Fuel Order ID from dispatch system (e.g. Legate TripRecord)
 

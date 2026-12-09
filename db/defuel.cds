@@ -80,7 +80,7 @@ entity STORAGE_LOCATION : cuid, db.AuditTrail {
         station_code  : String(3) @mandatory;      // denormalised, as the ledger does
 
         @assert.range
-        location_type : DefuelLocationType @mandatory;
+        location_type : StorageLocationType @mandatory;
 
         // Capacity is advisory, not a guard. R2.6 refuses a NEGATIVE balance
         // because that means fuel went missing; an over-full tank is a
@@ -88,15 +88,44 @@ entity STORAGE_LOCATION : cuid, db.AuditTrail {
         // pretend to.
         capacity_kg   : Decimal(15,2);
 
+        // ---- WHERE S/4 KEEPS THIS TANK, 9 Dec 2026 ----------------------
+        //
+        // NEEDED ONLY ON A BULK ROW, and null on the other two. A stock
+        // transport order has to name the SUPPLYING plant and the storage
+        // location within it - 3AUH / TK01 - and neither can be derived from
+        // the airport: STATION_PLANT_MAP resolves the RECEIVING plant for a
+        // station, and the tank farm issuing the fuel is frequently a
+        // different plant from the station receiving it. That is the whole
+        // point of a stock transfer.
+        //
+        // REFERENCE DATA, NOT DETERMINATION. These are copied into the STO
+        // payload; FuelSphere does not decide them and does not decide any
+        // account from them.
+        s4_plant_code       : String(4);   // supplying plant, e.g. 3AUH
+        s4_storage_location : String(4);   // storage location in it, e.g. TK01
+
         valid_from    : Date;
         valid_to      : Date;
         is_active     : Boolean default true;
         notes         : String(500);
 }
 
-type DefuelLocationType : String(10) enum {
+// RENAMED FROM DefuelLocationType ON 9 Dec 2026 WHEN BULK ARRIVED. The old
+// name was accurate while every row in the table existed because of a defuel;
+// a tank farm holding bought stock is not a defuel artefact, and a type named
+// for one of its three values reads as though the other two were exceptions.
+// One reference existed (STORAGE_LOCATION.location_type), so this is a rename
+// and not a second type beside the first.
+//
+// BULK IS NOT A VALID DEFUEL DESTINATION, and the defuel document is where
+// that is enforced (DFL433). The enum cannot express it: location_type says
+// what a tank IS, and what may be put into it or drawn out of it are two
+// further questions that belong to the documents doing the putting and the
+// drawing - which is the line this file already drew between DEFUEL and TEMP.
+type StorageLocationType : String(10) enum {
     Defuel = 'DEFUEL';   // awaiting return to the vendor, or disposal. Uplift out BLOCKED
     Temp   = 'TEMP';     // held for re-uplift to another tail. Uplift out permitted
+    Bulk   = 'BULK';     // own bulk stock at a tank farm. Issued on an STO, never defuelled into
 }
 
 // ===========================================================================
@@ -464,13 +493,33 @@ extend db.INVOICES with {
 //
 // DEFAULTED TO SUPPLIER, so every ticket that exists today keeps its meaning
 // without being touched.
+// THREE SOURCES, NOT TWO - 9 Dec 2026 - AND THE THIRD IS NOT A RELABELLING
+// OF THE SECOND.
+//
+// STORAGE has meant one thing since October: a TEMP tank holding fuel that
+// came off another aircraft, already owned and already valued, going back on
+// a wing with NO S/4 DOCUMENT AT ALL. The valuation ledger draws the tank
+// down and that is the entire posting - postStorageUplift, srv/lib/
+// storage-uplift.js. ticket-service refuses any other kind of tank for it.
+//
+// BULK is the airline own stock at a tank farm, and it posts DOCUMENTS: a
+// stock transport order out of the supplying plant, a goods issue (mvt 351)
+// against it, and a goods receipt (mvt 101) as expense into the aircraft.
+//
+// WHAT THE TWO SHARE IS THAT NEITHER IS A PURCHASE, so neither may raise a
+// vendor purchase order. That is why every guard asks whether the source is
+// a PURCHASE - srv/lib/fuel-source.js - instead of comparing against
+// 'STORAGE'. Comparing against one code is precisely how the vendor-PO hole
+// that was closed on 9 Dec would re-open the moment a third source arrived,
+// and a third source then arrived the same day.
 type UpliftSource : String(10) enum {
     Supplier = 'SUPPLIER';   // bought from a vendor, invoiced, into-plane
-    Storage  = 'STORAGE';    // drawn from a tank, already owned and valued
+    Storage  = 'STORAGE';    // a TEMP tank - fuel off another tail, re-uplifted
+    Bulk     = 'BULK';       // own stock at a tank farm - STO, GI 351, GR 101
 }
 
 /**
- * THE SAME TWO VALUES AS ROWS. An enum reaches OData as a plain string and
+ * THE SAME THREE VALUES AS ROWS. An enum reaches OData as a plain string and
  * Fiori gives a string a text box: the user types SUPPLIER, or mistypes it.
  * A dropdown needs a collection to read, which is what this is. The enum
  * stays the contract the service validates against; this is the list the
@@ -478,6 +527,24 @@ type UpliftSource : String(10) enum {
  */
 entity UPLIFT_SOURCE_CODE : db.AuditTrail {
     key code : String(10);
+        name : String(60) @mandatory;
+        sort : Integer;
+}
+
+/**
+ * STO_STATUS_CODE - the three states a stock transport order reports.
+ *
+ * THE FIELD IS READ-ONLY AND THIS LIST IS STILL NEEDED, which looks like a
+ * contradiction and is not. sto_status is filled by S/4 and never typed, so
+ * no entry help is wanted - but the orders list has to be FILTERABLE by it,
+ * and a filter on a plain string is a text box somebody types CREATED into,
+ * misspells, and gets an empty list from. Rows give the filter a dropdown
+ * while the field itself stays @readonly on every object page.
+ *
+ * The codes are S/4's, not ours, so they are not translated or renamed here.
+ */
+entity STO_STATUS_CODE : db.AuditTrail {
+    key code : String(12);
         name : String(60) @mandatory;
         sort : Integer;
 }
@@ -492,6 +559,26 @@ extend db.FUEL_TICKETS with {
         // defuel.
         storage_location : Association to STORAGE_LOCATION;
         storage_location_code : String(20);
+}
+
+// THE ORDER'S SUPPLY SOURCE, 9 Dec 2026.
+//
+// THE SAME TYPE AS THE TICKET'S uplift_source ABOVE, and reusing it rather
+// than declaring a parallel enum is the point. The two answer one question at
+// two moments - what the order intends to draw on, and what the uplift
+// actually drew on - and they have to be comparable, because an order placed
+// against our own storage that was then filled by a supplier is an exception
+// somebody has to see. Two enums with different spellings of the same two
+// values would make that comparison a string translation.
+//
+// SO THE CODE IS 'STORAGE', NOT 'SELF', even though the screens say Self.
+// The stored codes were deployed in October, carry seeded rows, and are what
+// postStorageUplift and the harnesses read; renaming them to match a screen
+// label would break all three to change a word the label already changes.
+// One vocabulary in the database, the business's wording on screen.
+extend db.FUEL_ORDERS with {
+        @assert.range
+        fuel_supply_source : UpliftSource default 'SUPPLIER';
 }
 
 extend db.INVOICE_ITEMS with {

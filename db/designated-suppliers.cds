@@ -221,6 +221,17 @@ entity DESIGNATION_FROM_MAPS as
             m.self_fuelled,
             m.into_plane_mode,
             m.into_plane_agent_name,
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 ------------------
+            //
+            // The pair beside the into-plane pair, and what lets both tabs on
+            // the flight page show a self-supplied arrangement at all. mode
+            // is the filterable fact; name is what a reader sees where the
+            // supplier column is legitimately empty. Both are calculated on
+            // the map, so neither can disagree with the flag behind it.
+            m.into_plane_contract_line_item,
+            m.self_supplied,
+            m.fuel_supply_mode,
+            m.fuel_supplier_name,
             m.created_at, m.created_by, m.modified_at, m.modified_by
     }
 
@@ -259,6 +270,17 @@ union all
             m.self_fuelled,
             m.into_plane_mode,
             m.into_plane_agent_name,
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 ------------------
+            //
+            // The pair beside the into-plane pair, and what lets both tabs on
+            // the flight page show a self-supplied arrangement at all. mode
+            // is the filterable fact; name is what a reader sees where the
+            // supplier column is legitimately empty. Both are calculated on
+            // the map, so neither can disagree with the flag behind it.
+            m.into_plane_contract_line_item,
+            m.self_supplied,
+            m.fuel_supply_mode,
+            m.fuel_supplier_name,
             m.created_at, m.created_by, m.modified_at, m.modified_by
     }
     where m.is_default = true;
@@ -410,7 +432,18 @@ entity FLIGHT_DESIGNATION as
             // the same answer the mapping app shows. See mapping-tables.cds.
             m.self_fuelled,
             m.into_plane_mode,
-            m.into_plane_agent_name
+            m.into_plane_agent_name,
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 ------------------
+            //
+            // The pair beside the into-plane pair, and what lets both tabs on
+            // the flight page show a self-supplied arrangement at all. mode
+            // is the filterable fact; name is what a reader sees where the
+            // supplier column is legitimately empty. Both are calculated on
+            // the map, so neither can disagree with the flag behind it.
+            m.into_plane_contract_line_item,
+            m.self_supplied,
+            m.fuel_supply_mode,
+            m.fuel_supplier_name
     }
 
 union all
@@ -457,5 +490,16 @@ union all
             m.supplier_performs_uplift,
             m.self_fuelled,
             m.into_plane_mode,
-            m.into_plane_agent_name
+            m.into_plane_agent_name,
+            // ---- WHERE THE FUEL COMES FROM, 9 Dec 2026 ------------------
+            //
+            // The pair beside the into-plane pair, and what lets both tabs on
+            // the flight page show a self-supplied arrangement at all. mode
+            // is the filterable fact; name is what a reader sees where the
+            // supplier column is legitimately empty. Both are calculated on
+            // the map, so neither can disagree with the flag behind it.
+            m.into_plane_contract_line_item,
+            m.self_supplied,
+            m.fuel_supply_mode,
+            m.fuel_supplier_name
     };
