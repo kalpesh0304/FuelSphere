@@ -1092,6 +1092,9 @@ annotate TicketService.FuelTickets with {
     // SUPPLIER into. ValueListWithFixedValues renders it inline instead of
     // opening a dialog to choose between two.
     uplift_source @(Common: {
+        // Shown as its name ("Own - Fuel Farm"), never as the stored code.
+        Text: uplift_source_text.name,
+        TextArrangement: #TextOnly,
         ValueListWithFixedValues: true,
         ValueList: {
             CollectionPath: 'UpliftSources',

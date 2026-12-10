@@ -2252,7 +2252,9 @@ annotate FuelOrderService.FuelOrders with {
     // list's own name column already changes - STORAGE reads as "Temp storage
     // location" and BULK as "Bulk storage location".
     fuel_supply_source @title: 'Fuel Supply Source'
-        @Common.QuickInfo: 'Where this order draws its fuel. Supplier: bought from the mapped fuel supplier, and S/4 sees a purchase order and a goods receipt. Bulk storage location: the airline own stock at a tank farm, and S/4 sees a stock transport order, a goods issue and a goods receipt as expense. Temp storage location: fuel that came off another aircraft, already owned and already valued, so there is no S/4 purchase document at all.'
+        @Common.QuickInfo: 'Where this order draws its fuel. Supplier: bought from the mapped fuel supplier, and S/4 sees a purchase order and a goods receipt. Own - Fuel Farm: the airline own stock at its fuel farm, and S/4 sees a stock transport order, a goods issue and a goods receipt as expense. Temp storage location: fuel that came off another aircraft, already owned and already valued, so there is no S/4 purchase document at all.'
+        @Common.Text: fuel_supply_source_text.name
+        @Common.TextArrangement: #TextOnly
         @Common.ValueListWithFixedValues: true
         @Common.ValueList: {
             CollectionPath: 'UpliftSources',

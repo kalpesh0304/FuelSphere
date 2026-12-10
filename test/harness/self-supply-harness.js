@@ -170,7 +170,7 @@ describe('Self-supply from the airline own bulk storage', () => {
         assert.ok(rows.length, 'no self-supplied row to read back');
         for (const r of rows) {
             assert.strictEqual(r.fuel_supply_mode, 'SELF');
-            assert.match(r.fuel_supplier_name, /Self/);
+            assert.match(r.fuel_supplier_name, /Own - Fuel Farm/);   // the business wording, 10 Dec 2026
         }
         out(`${rows.length} self-supplied row(s), all reading `
             + `${rows[0].fuel_supply_mode} / "${rows[0].fuel_supplier_name}"`);
@@ -250,7 +250,7 @@ describe('Self-supply from the airline own bulk storage', () => {
                      'fuel_supplier_name', 'into_plane_mode')
             .where({ fuel_supply_mode: 'SELF' }));
         assert.ok(rows.length, 'the determination view resolved no self-supplied row');
-        for (const r of rows) assert.match(r.fuel_supplier_name, /Self/);
+        for (const r of rows) assert.match(r.fuel_supplier_name, /Own - Fuel Farm/);
         out(`${rows.length} determination row(s) resolving as SELF`);
 
         // BOTH ARMS, NOT JUST ONE, and asserted rather than printed. The view
@@ -400,7 +400,7 @@ describe('Self-supply from the airline own bulk storage', () => {
         out(rows.join('  |  '));
         assert.deepStrictEqual(rows, [
             'SUPPLIER=Supplier',
-            'BULK=Bulk storage location',
+            'BULK=Own - Fuel Farm',      // renamed by the business, 10 Dec 2026
             'STORAGE=Temp storage location'
         ], 'the dropdown is not the three options that were asked for');
     });

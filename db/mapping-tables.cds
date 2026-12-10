@@ -382,7 +382,7 @@ entity STATION_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
         // the airline itself would appear in every supplier value help and be
         // selectable as a fuel supplier, which it is not.
         fuel_supplier_name : String(100) = case
-                                 when self_supplied = true then 'Self - own bulk storage'
+                                 when self_supplied = true then 'Own - Fuel Farm'
                                  else supplier.supplier_name
                              end;
 
@@ -601,7 +601,7 @@ entity FLIGHT_SUPPLIER_MAP : cuid, db.ActiveStatus, db.AuditTrail {
         // the airline itself would appear in every supplier value help and be
         // selectable as a fuel supplier, which it is not.
         fuel_supplier_name : String(100) = case
-                                 when self_supplied = true then 'Self - own bulk storage'
+                                 when self_supplied = true then 'Own - Fuel Farm'
                                  else supplier.supplier_name
                              end;
 

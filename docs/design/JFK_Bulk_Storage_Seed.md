@@ -16,7 +16,7 @@ a fuel invoice from the supplier.
 
 - **Flight-level mapping.** Each of the 27 flights has a one-day FLIGHT_SUPPLIER_MAP row:
   self-supplied (own fuel, so no supplier and no contract), with Allied as the into-plane agent.
-  The flight page therefore shows "Self - own bulk storage" on that date. The station map still
+  The flight page therefore shows "Own - Fuel Farm" on that date. The station map still
   names WFS as the JFK default.
   - Eleven of these flight numbers already had an open-ended flight row from the October
     migration. That row now ends the day before and resumes the day after, so the other days

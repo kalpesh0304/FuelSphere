@@ -70,7 +70,7 @@ const LOCATION_TYPE = {
 /** What the screens call them. Mirrors db/data/fuelsphere-UPLIFT_SOURCE_CODE.csv. */
 const LABEL = {
     [SUPPLIER]:     'Supplier',
-    [BULK_STORAGE]: 'Bulk storage location',
+    [BULK_STORAGE]: 'Own - Fuel Farm',   // renamed by the business 10 Dec 2026; the code stays BULK
     [TEMP_STORAGE]: 'Temp storage location'
 };
 
