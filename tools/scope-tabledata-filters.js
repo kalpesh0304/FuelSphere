@@ -46,6 +46,58 @@ const path = require('node:path');
 
 const GEN = path.resolve(__dirname, '..', 'gen', 'db', 'src', 'gen', 'data');
 
+/**
+ * SPLIT A CSV LINE HONOURING QUOTES, because a bare split(';') silently
+ * shifts every field after a quoted one that contains a semicolon - and a
+ * shifted field is read as the WRONG COLUMN, which is worse than a crash.
+ *
+ * MEASURED, 10 Dec 2026. The JFK bulk storage row carried the note
+ * "...held in tank-farm plant B6JT; roughly one JFK departure in ten..."
+ * - the first seed row in STORAGE_LOCATION with a semicolon inside quotes.
+ * CREATED_BY is column 14 of 17 there, AFTER the note, so the split read
+ * `created_at` as the stamp and emitted an include_filter of
+ *
+ *     CREATED_BY in SEED_DEFUEL, SEED_STORAGE_LOCATIONS,
+ *                   SEED_BULK_STORAGE, 2026-12-10T00:00:00Z
+ *
+ * with SEED_JFK_BULK ABSENT. The row the whole deploy existed to add did
+ * not satisfy its own table's filter.
+ *
+ * THE OTHER THREE AFFECTED FILES ESCAPED BY LUCK, NOT BY DESIGN: DEFUEL,
+ * FLIGHT_SUPPLIER_MAP and STATION_SUPPLIER_MAP all have shifted rows too,
+ * but their CREATED_BY sits at index 2 or 3, BEFORE the quoted note, so the
+ * stamp was read correctly. Fixing the parser rather than the note text is
+ * what stops the next column added to any of them re-breaking this.
+ *
+ * NEWLINES INSIDE A QUOTED FIELD ARE STILL NOT SUPPORTED - the line split
+ * upstream of this has already happened. The seed rule is that no field
+ * contains a line break (enforced for STO_TRACKER_NOTIFICATION in 27dacad);
+ * this function assumes it holds.
+ */
+function splitCsvLine(line) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (inQuotes) {
+            if (c === '"') {
+                if (line[i + 1] === '"') { cur += '"'; i += 1; }   // "" escape
+                else inQuotes = false;
+            } else cur += c;
+        } else if (c === '"') {
+            inQuotes = true;
+        } else if (c === ';') {
+            out.push(cur);
+            cur = '';
+        } else {
+            cur += c;
+        }
+    }
+    out.push(cur);
+    return out;
+}
+
 const RUNTIME_WRITTEN = {
     // A counter has no stamp, so it is scoped by the keys in the CSV.
     'fuelsphere-NUMBER_RANGES': { by: 'keys', keys: ['RANGE_KEY'] },
@@ -141,7 +193,7 @@ for (const [base, rule] of Object.entries(RUNTIME_WRITTEN)) {
         // "every row any of these seeders wrote, and nothing else".
         const text = fs.readFileSync(csv, 'utf8');
         const lines = text.split('\n').map((l) => l.replace('\r', '')).filter((l) => l.trim());
-        const cols = lines[0].split(';').map((c) => c.trim().toUpperCase());
+        const cols = splitCsvLine(lines[0]).map((c) => c.trim().toUpperCase());
         const at = cols.indexOf(rule.column);
         if (at < 0) {
             console.error('  ' + base + ': no ' + rule.column + ' column in the CSV - left alone');
@@ -149,7 +201,7 @@ for (const [base, rule] of Object.entries(RUNTIME_WRITTEN)) {
         }
         const seen = [];
         for (const l of lines.slice(1)) {
-            const v = (l.split(';')[at] || '').trim();
+            const v = (splitCsvLine(l)[at] || '').trim();
             if (v && !seen.includes(v)) seen.push(v);
         }
         if (!seen.length) {
@@ -161,14 +213,14 @@ for (const [base, rule] of Object.entries(RUNTIME_WRITTEN)) {
     } else {
         const text = fs.readFileSync(csv, 'utf8');
         const lines = text.split('\n').map((l) => l.replace('\r', '')).filter((l) => l.trim());
-        const cols = lines[0].split(';').map((c) => c.trim().toUpperCase());
+        const cols = splitCsvLine(lines[0]).map((c) => c.trim().toUpperCase());
         const idx = rule.keys.map((k) => cols.indexOf(k));
         if (idx.some((i) => i < 0)) {
             console.error('  ' + base + ': key column(s) not in the CSV header - left alone');
             continue;
         }
         filter = lines.slice(1).map((l) => {
-            const f = l.split(';');
+            const f = splitCsvLine(l);
             const row = {};
             rule.keys.forEach((k, n) => { row[k] = (f[idx[n]] || '').trim(); });
             return row;
