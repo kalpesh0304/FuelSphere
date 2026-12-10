@@ -397,6 +397,21 @@ entity MASTER_CONTRACTS : cuid, ActiveStatus, AuditTrail {
         min_volume_kg       : Decimal(15,2);          // Minimum annual volume
         max_volume_kg       : Decimal(15,2);          // Maximum annual volume
         s4_contract_number  : String(10);             // S/4HANA Contract (EBELN)
+
+        // THE RATE OF A SERVICE CONTRACT, 10 Dec 2026.
+        //
+        // An into-plane handling contract prices a SERVICE per unit put in
+        // the wing - it has no index, no differential and no formula, so the
+        // pricing engine has nothing to say about it. Until this column the
+        // rate existed only in the agent's invoice, and the price check had
+        // nothing to compare an into-plane line with except the FUEL price on
+        // the order: 0.0165 USD/L against 1.3053 USD/L, a -98.7% "variance"
+        // on every handling line, every one of them gating. Null on every
+        // fuel supply contract, where the derived price is the reference.
+        // Read by srv/lib/service-rate.js; in currency_code per uom_code
+        // (uom_code is added in db/carrier-units.cds and defaults to LTR).
+        service_rate        : Decimal(15,4);
+
         // Compositions (v2.0 - pricing formulas linked separately)
         locations           : Composition of many CONTRACT_LOCATIONS on locations.contract = $self;
         products            : Composition of many CONTRACT_PRODUCTS on products.contract = $self;

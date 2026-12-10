@@ -559,6 +559,12 @@ extend db.FUEL_TICKETS with {
         // defuel.
         storage_location : Association to STORAGE_LOCATION;
         storage_location_code : String(20);
+
+        // THE NAME BESIDE THE CODE, 10 Dec 2026. The value help offered the
+        // names, but a saved ticket displayed the raw code - "Fuel Source:
+        // BULK" - because nothing told the screen which text belongs to it.
+        uplift_source_text : Association to UPLIFT_SOURCE_CODE
+                             on uplift_source_text.code = uplift_source;
 }
 
 // THE ORDER'S SUPPLY SOURCE, 9 Dec 2026.
@@ -579,6 +585,10 @@ extend db.FUEL_TICKETS with {
 extend db.FUEL_ORDERS with {
         @assert.range
         fuel_supply_source : UpliftSource default 'SUPPLIER';
+
+        // The same text association as the ticket's, for the same reason.
+        fuel_supply_source_text : Association to UPLIFT_SOURCE_CODE
+                                  on fuel_supply_source_text.code = fuel_supply_source;
 }
 
 extend db.INVOICE_ITEMS with {

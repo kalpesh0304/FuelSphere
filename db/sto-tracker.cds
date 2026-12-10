@@ -66,6 +66,11 @@ using { cuid } from '@sap/cds/common';
 // job is to say which documents exist. A status that is honest about the gap
 // is worth more than a status that matches a document on paper.
 //
+// UPDATED 10 Dec 2026: the into-plane rate now exists as
+// MASTER_CONTRACTS.service_rate, and the into-plane accrual is computed from
+// it once the goods receipt posts (accrual_basis CONTRACT_RATE). The royalty
+// still has no rate source. The paragraph below is kept as written.
+//
 // THE ACCRUALS CANNOT BE COMPUTED, and `accrual_basis` says which of the
 // reasons applies on each row rather than showing a blank that reads as zero.
 // An into-plane accrual needs a rate on the into-plane handling contract line;

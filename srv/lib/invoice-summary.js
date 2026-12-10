@@ -39,6 +39,7 @@
 const cds = require('@sap/cds');
 const { SELECT } = cds.ql;
 const { toLitres } = require('./fuel-uom');
+const { isServiceCharge, serviceRatesBySupplier } = require('./service-rate');
 const { resolveTolerance } = require('./invoice-checks');
 
 const ITEMS   = 'fuelsphere.INVOICE_ITEMS';
@@ -83,7 +84,7 @@ function toleranceDisplay(tol, review) {
 
 const LINE_BASE = ['invoice_ID', 'ticket_ID', 'quantity', 'uom_code', 'unit_price',
                    'net_amount', 'tax_amount', 'flight_ID', 'ticket_quantity_kg',
-                   'ticket_rate', 'ticket_amount', 'review_status'];
+                   'ticket_rate', 'ticket_amount', 'review_status', 'charge_type'];
 
 /**
  * Compute every derived figure for a set of invoice lines.
@@ -127,9 +128,22 @@ async function computeLines(lines, opts = {}) {
     const invs = invIds.length ? await cds.db.run(SELECT.from(INVS)
         .columns('ID', 'invoice_number', 'sap_invoice_number', 'status', 'received_date',
                  'created_at', 'invoice_date', 's4_document_number', 'posting_date',
-                 's4_payment_document', 'payment_date')
+                 's4_payment_document', 'payment_date', 'supplier_ID')
         .where({ ID: { in: invIds } })) : [];
     const invById = new Map(invs.map(i => [i.ID, i]));
+
+    // ---- the agent's service rate, for into-plane lines -------------------
+    // Only where a handling line has no stored reference yet (a line not yet
+    // validated). Its fallback must not be the ticket's FUEL amount - that is
+    // what reported the whole fuel value as a price variance on every
+    // handling line - so it is the ticket's litres at the contract rate, or
+    // nothing. See srv/lib/service-rate.js.
+    const svcPairs = rows.filter(r => isServiceCharge(B(r.ID).charge_type) && B(r.ID).ticket_amount == null)
+        .map(r => { const i = invById.get(B(r.ID).invoice_ID) || {};
+                    return { supplierId: i.supplier_ID, asOf: i.invoice_date || i.created_at }; });
+    const svcRates = svcPairs.length ? await serviceRatesBySupplier(svcPairs) : new Map();
+    const svcRateFor = (inv) => svcRates.get(
+        `${inv.supplier_ID}|${String(inv.invoice_date || inv.created_at || '').slice(0, 10)}`) || null;
 
     // ---- flights, three ways in -----------------------------------------
     // The line's own flight first (WP-35 put it there so it survives a failed
@@ -195,7 +209,16 @@ async function computeLines(lines, opts = {}) {
         // resolved ticket's otherwise. Stored wins because it is the figure the
         // variance was computed FROM, and survives a later ticket correction.
         const tktKg  = num(b.ticket_quantity_kg) ?? (t ? num(t.quantity_kg) : null);
-        const tktAmt = num(b.ticket_amount) ?? (t ? num(t.total_amount) : null);
+        let tktAmt = num(b.ticket_amount);
+        if (tktAmt === null && t) {
+            if (isServiceCharge(b.charge_type)) {
+                const sr = svcRateFor(inv);
+                const l = toLitres(t.quantity_metered ?? t.quantity, t.uom_code);
+                tktAmt = (sr && sr.rate && l) ? l * sr.rate : null;
+            } else {
+                tktAmt = num(t.total_amount);
+            }
+        }
         const tktRate = num(b.ticket_rate) ??
             ((tktAmt !== null && tktKg) ? tktAmt / tktKg : null);
 

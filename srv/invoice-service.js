@@ -31,6 +31,8 @@ const C = require('./lib/invoice-checks');
 const { applyHeaderSummary, applyLineSummary, computeLines } = require('./lib/invoice-summary');
 const { dueDateFor, deriveMatchStatus } = require('./lib/invoice-header');
 const { allocate, reportAllocationError } = require('./lib/number-range');
+const { isServiceCharge, serviceRateFor } = require('./lib/service-rate');
+const { toLitres } = require('./lib/fuel-uom');
 
 const _id = (params) => {
     const p = params[params.length - 1];
@@ -247,9 +249,11 @@ module.exports = class InvoiceService extends cds.ApplicationService {
         };
 
         /** Write back what the resolution produced, so it is re-explainable. */
-        const persistResolution = async (result) => {
+        const persistResolution = async (result, items = [], invoice = null) => {
+            const itemById = new Map(items.map(i => [i.ID, i]));
             for (const [itemId, res] of result.resolutions) {
                 const t = res.ticket || null;
+                const item = itemById.get(itemId) || {};
 
                 // WP-35 - WHAT THE TICKET SAID, captured at match time.
                 //
@@ -260,7 +264,23 @@ module.exports = class InvoiceService extends cds.ApplicationService {
                 // match clears the old figures instead of keeping stale ones
                 // beside a ticket it no longer points at.
                 const tktKg  = t && t.quantity_kg  != null ? Number(t.quantity_kg)  : null;
-                const tktAmt = t && t.total_amount != null ? Number(t.total_amount) : null;
+                let tktAmt = t && t.total_amount != null ? Number(t.total_amount) : null;
+
+                // AN INTO-PLANE LINE IS MEASURED AGAINST WHAT THE HANDLING
+                // SHOULD HAVE COST, not against the fuel on the ticket (10 Dec
+                // 2026). The ticket's total_amount is the FUEL; stored as this
+                // line's reference it made the line view report a price
+                // variance of the whole fuel value on every handling line.
+                // The expected fee is the ticket's litres at the agent's
+                // contract rate - null where no rate is recorded, never the
+                // fuel amount standing in for it.
+                if (t && isServiceCharge(item.charge_type)) {
+                    const sr = await serviceRateFor({
+                        order: res.order, supplierId: invoice && invoice.supplier_ID,
+                        asOf: invoice && invoice.invoice_date });
+                    const litres = toLitres(t.quantity_metered ?? t.quantity, t.uom_code);
+                    tktAmt = (sr && sr.rate && litres) ? Number((litres * sr.rate).toFixed(2)) : null;
+                }
                 const tktRate = (tktKg && tktAmt != null)
                     ? Number((tktAmt / tktKg).toFixed(4)) : null;
 
@@ -328,7 +348,7 @@ module.exports = class InvoiceService extends cds.ApplicationService {
                 productType: null
             });
 
-            await persistResolution(result);
+            await persistResolution(result, items, invoice);
             const p = await persist(invoice, result, req.user.id);
 
             const ruleRows = await SELECT.from('fuelsphere.TOLERANCE_RULES').columns('ID', 'rule_code');
@@ -532,6 +552,22 @@ module.exports = class InvoiceService extends cds.ApplicationService {
             const status = deriveMatchStatus([...computed.values()]);
             await UPDATE(draft ? Invoices.drafts : 'fuelsphere.INVOICES')
                 .set({ match_status: status }).where({ ID: invoiceId });
+
+            // AND EACH LINE'S OWN, BY THE SAME RULE (10 Dec 2026). The line's
+            // match status and tolerance were written by the seed and by
+            // nothing else, so a line that resolved and sat inside tolerance
+            // kept reading UNMATCHED beside a header saying MATCHED - 742 fuel
+            // lines and every into-plane line. One line through
+            // deriveMatchStatus is that line's verdict; the header and its
+            // lines can then never disagree.
+            const byId = new Map(lines.map(l => [l.ID, l]));
+            for (const [lineId, c] of computed) {
+                const lineStatus = deriveMatchStatus([c]);
+                const was = byId.get(lineId) || {};
+                if (was.line_match_status === lineStatus && (was.tolerance_status || null) === (c.tolerance_status || null)) continue;
+                await UPDATE(items).set({ line_match_status: lineStatus, tolerance_status: c.tolerance_status || null })
+                    .where({ ID: lineId });
+            }
             return status;
         };
 

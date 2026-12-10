@@ -85,6 +85,7 @@ const C = {
 // the delivery or the ticket - measured, never assumed.
 // ===========================================================================
 const { toCommonLitres } = require('./fuel-uom');
+const { isServiceCharge, serviceRateFor } = require('./service-rate');
 
 const densityOf = (res) => num(res.delivery && res.delivery.density) || num(res.ticket && res.ticket.density_value);
 
@@ -340,6 +341,18 @@ async function resolveLine(item, tx) {
     // simulation's. Prefer the real one, accept either.
     out.resolved_po_number = ticket.s4_po_number || out.order.s4_po_number || null;
     out.po_source = ticket.s4_po_number ? 'TICKET_S4' : (out.order.s4_po_number ? 'ORDER_SIMULATED' : null);
+
+    // AN INTO-PLANE LINE ON AN UPLIFT FROM OWN BULK STORAGE HAS NO FUEL PO,
+    // AND THAT IS CORRECT (10 Dec 2026). Nothing was bought - the fuel moved
+    // on a STOCK TRANSPORT ORDER, which in S/4 is a purchasing document of its
+    // own (EBELN, document type UB) and is what the goods receipt the agent's
+    // service rides on was posted against. Only for the handling charge: a
+    // FUEL line on such a ticket is a supplier billing fuel the airline never
+    // bought from it, and ORDER_NO_PO is exactly the finding it deserves.
+    if (!out.resolved_po_number && isServiceCharge(item.charge_type)) {
+        const sto = ticket.s4_sto_number || out.order.s4_sto_number || null;
+        if (sto) { out.resolved_po_number = sto; out.po_source = 'STO'; }
+    }
     if (!out.resolved_po_number) out.failure = 'ORDER_NO_PO';
 
     // The GR hangs off the delivery, and a ticket may name one directly or
@@ -353,6 +366,18 @@ async function resolveLine(item, tx) {
         || (out.delivery && out.delivery.s4_gr_number) || null;
     out.gr_source = ticket.s4_gr_number ? 'TICKET_S4'
         : ((out.delivery && out.delivery.s4_gr_number) ? 'DELIVERY_SIMULATED' : null);
+
+    // ON A STOCK TRANSPORT ORDER THE UPLIFT IS PROVEN BY THE GOODS ISSUE
+    // (10 Dec 2026). Fuel drawn from own bulk storage leaves the tank-farm
+    // plant on a 351 goods issue at the moment it goes into the wing; the 101
+    // goods receipt at the station is the stock-transfer bookkeeping that
+    // follows, and can lag. The agent's service was performed when the fuel
+    // went in, so the GI is the receipt this rung is looking for. Only for the
+    // STO arm: a purchased uplift has no GI, and its GR is still required.
+    if (!out.resolved_gr_number && out.po_source === 'STO' && ticket.s4_gi_number) {
+        out.resolved_gr_number = ticket.s4_gi_number;
+        out.gr_source = 'TICKET_GI';
+    }
     if (!out.failure && !out.resolved_gr_number) out.failure = 'NO_GR';
 
     return out;
@@ -703,8 +728,12 @@ async function runChecks(invoice, items, opts, tx) {
                 break;
             case 'NO_GR':
                 push(raise(registry, C.NO_GR, { ...at,
-                    message: `No goods receipt against order ${res.order.order_number}. `
-                           + `Nothing records that the fuel was received.` }));
+                    message: res.po_source === 'STO'
+                        ? `No goods issue against stock transport order ${res.resolved_po_number} `
+                        + `(order ${res.order.order_number}). On the books the fuel has not left the `
+                        + `tank farm, so the into-plane service has no uplift to stand on.`
+                        : `No goods receipt against order ${res.order.order_number}. `
+                        + `Nothing records that the fuel was received.` }));
                 break;
         }
 
@@ -871,6 +900,51 @@ async function runChecks(invoice, items, opts, tx) {
         // a variance every time, so the variance would be noise. The WARNING
         // is raised INSTEAD of the check, never alongside a pass — "not
         // compared" must not read as "compared and fine".
+        // AN INTO-PLANE LINE IS PRICED BY THE AGENT'S CONTRACT, NOT THE
+        // ORDER (10 Dec 2026). The order's unit price is the price of the
+        // FUEL; a handling fee compared with it read -98.7% on every line and
+        // gated every into-plane invoice. The rate on the agent's service
+        // contract is the reference (srv/lib/service-rate.js), and where none
+        // is recorded the line is NOT compared - never compared with fuel.
+        if (isServiceCharge(it.charge_type)) {
+            note(C.PRICE_PROVISIONAL, at, 'NOT_APPLICABLE',
+                 'Into-plane handling line: priced by the agent’s service contract, which has no derived (provisional) fuel price.');
+            const sr = price === null ? null
+                : await serviceRateFor({ order: res.order, supplierId: invoice.supplier_ID, asOf }, tx);
+            if (price === null) {
+                note(C.PRICE_VS_ORDER, at, 'NOT_APPLICABLE',
+                     'The line states no unit price, so there is nothing to compare.');
+            } else if (!sr || !sr.rate) {
+                note(C.PRICE_VS_ORDER, at, 'NOT_APPLICABLE',
+                     'Into-plane handling line, and no service rate is recorded on the agent’s contract. '
+                   + 'The order price is the price of the fuel, so it is not a reference for a handling fee.');
+            } else {
+                const ref = sr.rate;
+                const variance = r4(price - ref);
+                const pct = r4((variance / ref) * 100);
+                const t = await resolveTolerance('INVOICE_LINE', 'PRICE', scope, asOf, tx);
+                const reg = registry.get(C.PRICE_VS_ORDER);
+                const rung = ladder(pct, t.rule, reg && reg.default_severity);
+                const basis = `into-plane rate ${ref} on contract ${sr.contract_number}`;
+                if (rung.severity) {
+                    push(raise(registry, C.PRICE_VS_ORDER, { ...at,
+                        severity: rung.severity, rung: rung.rung,
+                        message: `Invoiced ${price} against ${basis} `
+                               + `(${pct > 0 ? '+' : ''}${pct}%), the ${rung.rung} rung of `
+                               + `${t.rule ? t.rule.rule_code : 'no tolerance rule'}.`,
+                        observed: price, expected: ref, variance, variancePct: pct,
+                        threshold: rung.threshold, toleranceRuleId: t.rule && t.rule.ID }));
+                } else {
+                    note(C.PRICE_VS_ORDER, at, 'PASSED', null,
+                         { severity: null, severity_source: null,
+                           message: `Invoiced ${price} against ${basis} `
+                                  + `(${pct > 0 ? '+' : ''}${pct}%), inside `
+                                  + `${t.rule ? t.rule.rule_code : 'the registry default'}.` });
+                }
+            }
+            continue;
+        }
+
         let provisional = null;
         if (res.order && res.order.contract_ID) {
             const dp = await (tx || cds.db).run(SELECT.one.from('fuelsphere.DERIVED_PRICES')

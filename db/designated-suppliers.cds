@@ -295,10 +295,20 @@ extend db.FLIGHT_SCHEDULE with {
     // station's default could answer for a DIFFERENT carrier's flight. The
     // same defect was found and fixed in FLIGHT_DESIGNATION on the same day,
     // where it was showing 14 Air Canada flights JetBlue's arrangement.
+    //
+    // AND THE DATE IS IN THE CONDITION, 10 Dec 2026 - decided by the design
+    // authority, reversing the note on the FlightBlock annotation. A flight
+    // number recurs every day it flies, and a one-day arrangement (the JFK
+    // own-fuel-farm uplifts) listed beside the open-ended rows either side of
+    // it: B6115 on 24 Sep showed Shell, Own - Fuel Farm and Shell again, and
+    // a reader could not tell which applied. The block answers "what is
+    // arranged for THIS flight", and that is the row valid on its date.
     designation : Association to many DESIGNATION_FROM_MAPS
                   on  designation.flight_number = flight_number
                   and designation.station_code  = origin_airport
-                  and designation.carrier_code  = airline_code;
+                  and designation.carrier_code  = airline_code
+                  and (designation.valid_from is null or designation.valid_from <= flight_date)
+                  and (designation.valid_to   is null or designation.valid_to   >= flight_date);
 
     // "YYZ default" — what this station does for anything without one.
     //

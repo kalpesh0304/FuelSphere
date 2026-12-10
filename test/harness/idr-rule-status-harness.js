@@ -383,23 +383,23 @@ describe('IDR rule status — the verdicts, and the counters over them', () => {
           + `${report.join('  ')} — exact within each bucket`);
     });
 
-    it('EXIT-9  RUNG 5 IS UNEXERCISED BY DATA, and says so', async () => {
-        // NOT A PASSING TEST DRESSED AS COVERAGE. Written in the shape
-        // d-designated-suppliers EXIT-8 uses for carrier scoping, and for
-        // the same reason: a criterion that is silent about what it does not
-        // reach reads as though it reached everything.
+    it('EXIT-9  RUNG 5 IS EXERCISED, and what sits below it is asserted', async () => {
+        // REPLACED 10 Dec 2026, AS THE CRITERION IT REPLACES DEMANDED. Until
+        // then INV466 - no goods receipt - failed on no seeded line, and this
+        // criterion said so and was written to break the day that changed.
+        // It broke: the JFK bulk-storage seed (tools/seed-jfk-bulk-storage.py)
+        // carries uplifts whose goods issue posted and whose goods receipt did
+        // not, one whose goods issue S/4 refused, and one with nothing posted
+        // yet - and the agent billed the into-plane service on each. Those
+        // handling lines resolve a purchasing document (the STO) and no GR,
+        // which is rung 5 failing for a real reason.
         //
-        // EXIT-4 asserts the cascade below a FAILED INV450. Rungs 2, 3 and 4
-        // each fail on exactly one seeded line. RUNG 5 - INV466, no goods
-        // receipt - FAILS ON NONE, so the last arm of the cascade is
-        // asserted only by construction: the code says it can fail and no
-        // data has ever made it.
-        //
-        // HOW IT FAILS, AND IT IS MEANT TO: the day a line is seeded with an
-        // order and no goods receipt, this criterion breaks and demands to
-        // be replaced by one that tests the arm rather than reporting it
-        // missing. A gap that closes silently is a gap nobody notices
-        // closing.
+        // WHAT IS ASSERTED NOW IS THE ARM, NOT ITS ABSENCE. On every line
+        // that fails INV466: rung 4 PASSED (a PO resolved - otherwise rung 5
+        // is never reached), the order-and-GR duplicate key is NOT_APPLICABLE
+        // naming INV466 (the key is incomplete, not unique), a HARD gating
+        // exception backs the verdict, the line records a PO and no GR, and
+        // its invoice is GATED.
         const d = await db();
         const CASCADE = ['INV450','INV462','INV463','INV464','INV466'];
         const hits = {};
@@ -408,15 +408,31 @@ describe('IDR rule status — the verdicts, and the counters over them', () => {
                 .columns('count(*) as n').where({ check_code: c, status: 'FAILED' }));
             hits[c] = n[0].n;
         }
-        assert.strictEqual(hits.INV466, 0,
-            `INV466 now fails on ${hits.INV466} line(s) — rung 5 has become testable and this `
-          + `criterion should be REPLACED by one that asserts what happens below it, not one that `
-          + `reports the arm as unreached`);
-        for (const c of CASCADE.slice(0, 4)) assert.ok(hits[c] > 0,
-            `${c} fails on no line either — the gap is wider than this criterion claims`);
+        for (const c of CASCADE) assert.ok(hits[c] > 0,
+            `${c} fails on no line - that arm of the cascade is asserted only by construction`);
+
+        const failed = await d.run(SELECT.from('fuelsphere.IDR_RULE_STATUS')
+            .where({ check_code: 'INV466', status: 'FAILED' }));
+        for (const v of failed) {
+            const at = { invoice_item_ID: v.invoice_item_ID };
+            const [r4] = await d.run(SELECT.from('fuelsphere.IDR_RULE_STATUS').where({ ...at, check_code: 'INV464' }));
+            assert.ok(r4 && r4.status === 'PASSED', `line ${v.invoice_item_ID}: INV466 failed but INV464 is ${r4 && r4.status}`);
+            const [dup] = await d.run(SELECT.from('fuelsphere.IDR_RULE_STATUS').where({ ...at, check_code: 'INV474' }));
+            assert.ok(dup && dup.status === 'NOT_APPLICABLE' && /INV466/.test(dup.na_reason || ''),
+                `line ${v.invoice_item_ID}: INV474 should be NOT_APPLICABLE naming INV466, is ${dup && dup.status}`);
+            const [exc] = await d.run(SELECT.from('fuelsphere.INVOICE_EXCEPTIONS')
+                .where({ ...at, check_code: 'INV466' }));
+            assert.ok(exc && exc.severity === 'HARD_ERROR' && (exc.is_gating === true || exc.is_gating === 1),
+                `line ${v.invoice_item_ID}: no HARD gating INV466 exception behind the verdict`);
+            const [line] = await d.run(SELECT.from('fuelsphere.INVOICE_ITEMS').where({ ID: v.invoice_item_ID }));
+            assert.ok(line.resolved_po_number && !line.resolved_gr_number,
+                `line ${v.invoice_item_ID}: expected a resolved PO and no GR, got ${line.resolved_po_number}/${line.resolved_gr_number}`);
+            const [inv] = await d.run(SELECT.from('fuelsphere.INVOICES').where({ ID: v.invoice_ID }));
+            assert.strictEqual(inv.posting_gate, 'GATED', `${inv.invoice_number} carries an INV466 and is not gated`);
+        }
         out(`cascade failures in the seed: `
           + CASCADE.map(c => `${c}=${hits[c]}`).join('  ')
-          + `  — rung 5 UNEXERCISED, asserted only by construction`);
+          + `  — rung 5 exercised on ${failed.length} line(s), each with PO, no GR, INV474 not applicable, invoice gated`);
     });
 
     it('EXIT-10  COMPONENT COVERAGE IS UNEXERCISED BY DATA — D54, and says so', async () => {
