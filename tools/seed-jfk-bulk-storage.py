@@ -164,7 +164,13 @@ for r in T['MASTER_AIRPORTS'].rows:
 
 upsert(T['T001W_PLANT'], 'werks', dict(werks=STATION_PLANT, name1='JFK Station - JetBlue', stras='JFK International Airport',
                                       ort01='Jamaica', land1_land1='US', regio='NY', pstlz='11430', spras='E', is_active='true'))
-upsert(T['T001W_PLANT'], 'werks', dict(werks=FARM_PLANT, name1='JFK Fuel Farm - JetBlue bulk storage', stras='JFK Fuel Farm, Building 89',
+# name1 IS T001W-NAME1, String(30) - the real SAP width, not an arbitrary one.
+# 'JFK Fuel Farm - JetBlue bulk storage' is 36 and FAILED THE HDI IMPORT on
+# 10 Dec 2026 with "Database error 274: inserted value too large for column",
+# which cancelled the remaining import jobs and failed the whole deploy. SQLite
+# enforces no string length, so it passed every local build and harness first.
+# That the tank is bulk storage is already carried by STORAGE_LOCATION.
+upsert(T['T001W_PLANT'], 'werks', dict(werks=FARM_PLANT, name1='JFK Fuel Farm - JetBlue', stras='JFK Fuel Farm, Building 89',
                                       ort01='Jamaica', land1_land1='US', regio='NY', pstlz='11430', spras='E', is_active='true'))
 
 upsert(T['STORAGE_LOCATION'], 'ID', dict(
