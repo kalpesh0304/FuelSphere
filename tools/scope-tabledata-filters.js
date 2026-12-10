@@ -159,7 +159,17 @@ const RUNTIME_WRITTEN = {
     // deploy - taking the carrier's tolerances with it and silently judging
     // every STO by the built-in defaults instead.
     'fuelsphere-STO_TRACKER_RULE': { by: 'stamps', column: 'CREATED_BY' },
-    'fuelsphere-STO_NOTIFICATION_RULE': { by: 'stamps', column: 'CREATED_BY' }
+    'fuelsphere-STO_NOTIFICATION_RULE': { by: 'stamps', column: 'CREATED_BY' },
+    // ---- THE STO TRACKER ROWS THEMSELVES, 10 Dec 2026 -----------------
+    //
+    // SEEDED NOW (tools/seed-sto-tracker.js, stamped SEED_STO_TRACKER) AND
+    // WRITTEN BY THE APP: every order or ticket saved against own bulk
+    // storage derives a tracker row, its events and its notifications. An
+    // unscoped import would claim the whole table - the 28 Oct failure mode
+    // on NUMBER_RANGES and DEFUEL - and delete every row derived in BTP.
+    'fuelsphere-STO_TRACKER': { by: 'stamps', column: 'CREATED_BY' },
+    'fuelsphere-STO_TRACKER_EVENT': { by: 'stamps', column: 'CREATED_BY' },
+    'fuelsphere-STO_TRACKER_NOTIFICATION': { by: 'stamps', column: 'CREATED_BY' }
 };
 
 let patched = 0;
