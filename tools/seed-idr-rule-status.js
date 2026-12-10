@@ -154,10 +154,14 @@ function field(v) {
     // The columns the run writes back onto the invoice. Everything else in
     // that file is left exactly as it was - this updates a seed, it does not
     // regenerate one.
+    // match_status TOO, since 10 Dec 2026: validateForPosting recomputes it
+    // from the lines (refreshMatchStatus), and a seed that keeps the old value
+    // shows MATCHED-quality invoices as UNMATCHED - which is what it did on
+    // every invoice the seed never validated.
     const COUNTERS = ['posting_gate', 'gate_evaluated_at', 'open_hard_count',
                       'open_soft_count', 'warning_count', 'rules_evaluated',
                       'rules_passed', 'rules_failed', 'rules_bypassed',
-                      'rules_not_applicable'];
+                      'rules_not_applicable', 'match_status'];
 
     const exceptions = await cds.db.run(SELECT.from('fuelsphere.INVOICE_EXCEPTIONS'));
     const heads = await cds.db.run(SELECT.from('fuelsphere.INVOICES')
@@ -273,8 +277,11 @@ function field(v) {
     // and fim-reconcile EXIT-2 compares exactly these. The flight is NOT
     // exported: it is authored (scenario 8 puts a line on a flight dated
     // apart from its fuelling) and the run's own choice is Finding F12.
+    // line_match_status AND tolerance_status, since 10 Dec 2026, for the same
+    // reason as match_status on the header: the run now writes them.
     const RESOLUTION = ['ticket_ID', 'resolved_po_number', 'resolved_gr_number', 'resolution_source',
-                        'ticket_quantity_kg', 'ticket_amount', 'ticket_rate'];
+                        'ticket_quantity_kg', 'ticket_amount', 'ticket_rate',
+                        'line_match_status', 'tolerance_status'];
     const ITM = path.join(PROJECT, 'db', 'data', 'fuelsphere-INVOICE_ITEMS.csv');
     // resolution_source ONLY WHERE THE SEED HAD NONE. Re-running rewrites it
     // from TICKET_NUMBER to TICKET_ID (D49), so exporting it again would erase

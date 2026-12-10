@@ -491,6 +491,7 @@ async function gather(tx, orderID) {
                 into_plane_agent_code: null,
                 into_plane_contract_number: null,
                 into_plane_contract_line_item: d.into_plane_contract_line_item || null,
+                into_plane_contract_ID: d.into_plane_contract_ID || null,
                 fuel_supply_mode: d.fuel_supply_mode || null,
                 axis: r.axis || null
             };
@@ -658,6 +659,36 @@ async function derive(tx, orderID, { actor = 'SYSTEM', now = new Date() } = {}) 
     const status = deriveStatus(f, now);
     const light = deriveLight(f, rule, status, now);
 
+    // THE INTO-PLANE ACCRUAL, FROM THE AGENT'S CONTRACT RATE (10 Dec 2026).
+    // MASTER_CONTRACTS.service_rate now carries the handling rate the head of
+    // db/sto-tracker.cds said did not exist. The order's own agent contract
+    // first, the station designation's second - the same contract the
+    // into-plane invoice is checked against (srv/lib/service-rate.js). An
+    // accrual exists once the goods receipt has posted: before that nothing
+    // has been put in the wing on the books. The royalty has no rate source
+    // anywhere and stays null.
+    let ipAccrual = null, ipBasis = 'NO_RATE_SOURCE', ipCurrency = g.order.currency_code || null;
+    if (f.gr_number && f.actual_quantity) {
+        try {
+            const { serviceRateFor } = require('./service-rate');
+            const { toLitres } = require('./fuel-uom');
+            const ipContract = g.order.into_plane_contract_ID
+                || (g.designation && g.designation.into_plane_contract_ID) || null;
+            const sr = ipContract
+                ? await serviceRateFor({ order: { into_plane_contract_ID: ipContract },
+                                         asOf: f.gr_date || g.order.requested_date }, tx)
+                : null;
+            const litres = toLitres(f.actual_quantity, f.actual_uom || 'LTR');
+            if (sr && sr.rate && litres) {
+                ipAccrual = r2(litres * sr.rate);
+                ipBasis = 'CONTRACT_RATE';
+                ipCurrency = sr.currency || ipCurrency;
+            }
+        } catch (e) {
+            LOG.warn(`into-plane rate could not be resolved for order ${orderID}`, e);
+        }
+    }
+
     const sector = g.flight && g.flight.origin_airport && g.flight.destination_airport
         ? `${g.flight.origin_airport}-${g.flight.destination_airport}` : null;
     const d = g.designation || {};
@@ -710,13 +741,13 @@ async function derive(tx, orderID, { actor = 'SYSTEM', now = new Date() } = {}) 
         gr_date: f.gr_date,
         gr_accounting_doc: g.latest ? (g.latest.s4_gr_accounting_doc || null) : null,
 
-        into_plane_accrual: null,
+        into_plane_accrual: ipAccrual,
         royalty_accrual: null,
-        accrual_currency: g.order.currency_code || null,
-        // THE BASIS, NOT A ZERO. See db/sto-tracker.cds: no into-plane rate
-        // and no royalty rate exist in this schema, and a 0.00 here would
-        // read as an uplift that cost nothing to put in the wing.
-        accrual_basis: 'NO_RATE_SOURCE',
+        accrual_currency: ipCurrency,
+        // THE BASIS, NOT A ZERO. Where no contract rate resolves the accrual
+        // stays null and says so: a 0.00 would read as an uplift that cost
+        // nothing to put in the wing.
+        accrual_basis: ipBasis,
         into_plane_invoice_no: g.latest ? (g.latest.s4_invoice_number || null) : null,
         into_plane_invoice_status: f.invoice_open ? 'OPEN'
             : (g.latest && g.latest.s4_invoice_number ? 'INVOICED' : null),

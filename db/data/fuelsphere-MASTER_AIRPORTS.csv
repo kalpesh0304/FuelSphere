@@ -56,7 +56,7 @@ b89abd90-0f5a-5c41-9e37-68b6e252ef77;GSP;KGSP;Greenville Spartanburg Internation
 7d4ced6e-bbf7-5d0c-9cc3-a99042f9a085;ILM;KILM;Wilmington International Airport;Wilmington;US;America/New_York;;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-09-23T00:00:00Z;SEED_B6_ADSB
 d0210c19-81a8-5ac7-8d54-e31e723e34c9;ISP;KISP;Long Island Mac Arthur Airport;Islip;US;America/New_York;;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-09-23T00:00:00Z;SEED_B6_ADSB
 668bfa32-86ad-563b-a2d4-88b33ce93b1a;JAX;KJAX;Jacksonville International Airport;Jacksonville;US;America/New_York;;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-09-23T00:00:00Z;SEED_B6_ADSB
-cee706fa-bd55-5699-bb00-e0f071e69e6d;JFK;KJFK;John F Kennedy International Airport;New York;US;America/New_York;;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-09-23T00:00:00Z;SEED_B6_ADSB
+cee706fa-bd55-5699-bb00-e0f071e69e6d;JFK;KJFK;John F Kennedy International Airport;New York;US;America/New_York;B6JF;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-12-10T00:00:00Z;SEED_JFK_BULK
 d06fcabf-a0f8-55df-9e8e-be67e9c7c0ef;KIN;MKJP;Norman Manley International Airport;Kingston;JM;America/Jamaica;;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-09-23T00:00:00Z;SEED_B6_ADSB
 e6cb911f-d6ba-53d4-986d-812fa70cab8e;LAS;KLAS;Harry Reid International Airport;Las Vegas;US;America/Los_Angeles;;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-09-23T00:00:00Z;SEED_B6_ADSB
 9ffdfd27-9191-5f0b-860e-6138f2c631a4;LGA;KLGA;La Guardia Airport;New York;US;America/New_York;;true;2026-09-23T00:00:00Z;SEED_B6_ADSB;2026-09-23T00:00:00Z;SEED_B6_ADSB
