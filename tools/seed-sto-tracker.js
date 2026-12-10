@@ -45,8 +45,12 @@ function field(v) {
     if (v === null || v === undefined) return '';
     if (v instanceof Date) return v.toISOString();
     if (typeof v === 'boolean') return v ? 'true' : 'false';
-    const s = String(v);
-    return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    // NO LINE BREAK INSIDE A FIELD. A notification body is several lines,
+    // and no other seed CSV here carries a quoted line break - so whether the
+    // HANA table-data import reads one correctly is unproven. Flattened to
+    // " | " in the seed only; a live notification keeps its lines.
+    const s = String(v).replace(/\r?\n/g, ' | ');
+    return /[;"]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
 (async () => {

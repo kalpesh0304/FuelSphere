@@ -1,19 +1,3 @@
 ID;created_at;created_by;modified_at;modified_by;tracker_ID;rule_code;triggered_at;channel;recipients;subject;body;outcome;outcome_detail
-dd356ef2-fbb9-434f-8b8e-5da05d7f3ba8;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;0c0cd744-341b-432c-8813-3f3bced595d2;ERROR;2026-09-27T12:00:00.000Z;FIORI;FuelOrderApprove;STO 4800310008 RED - JFK B61256;"Fuel order FO-JFK-20260924-056
-STO 4800310008/00010
-Flight B61256 2026-09-24
-Station JFK
-Status ERROR, light RED
-STO quantity 5216.25 LTR
-Uplifted 5216 LTR
-Variance -0.005%
-S/4 posting failed: M7 021 Deficit of SL Unrestricted-use 5,216 L : JET-A B6JT TK01 - goods issue against STO 4800310008 not posted";QUEUED;Logged, not delivered: no FIORI channel is configured in this system. Nothing was sent to the recipients above.
-b91d7dc6-6944-4695-852f-23478b967523;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;0c0cd744-341b-432c-8813-3f3bced595d2;RED;2026-09-27T12:00:00.000Z;FIORI;FuelOrderApprove;STO 4800310008 RED - JFK B61256;"Fuel order FO-JFK-20260924-056
-STO 4800310008/00010
-Flight B61256 2026-09-24
-Station JFK
-Status ERROR, light RED
-STO quantity 5216.25 LTR
-Uplifted 5216 LTR
-Variance -0.005%
-S/4 posting failed: M7 021 Deficit of SL Unrestricted-use 5,216 L : JET-A B6JT TK01 - goods issue against STO 4800310008 not posted";QUEUED;Logged, not delivered: no FIORI channel is configured in this system. Nothing was sent to the recipients above.
+6854ffdc-2db2-4601-b450-a5b683eb0f11;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;afedbb09-011c-4fc5-a490-d353792d67ce;ERROR;2026-09-27T12:00:00.000Z;FIORI;FuelOrderApprove;STO 4800310008 RED - JFK B61256;Fuel order FO-JFK-20260924-056 | STO 4800310008/00010 | Flight B61256 2026-09-24 | Station JFK | Status ERROR, light RED | STO quantity 5216.25 LTR | Uplifted 5216 LTR | Variance -0.005% | S/4 posting failed: M7 021 Deficit of SL Unrestricted-use 5,216 L : JET-A B6JT TK01 - goods issue against STO 4800310008 not posted;QUEUED;Logged, not delivered: no FIORI channel is configured in this system. Nothing was sent to the recipients above.
+711ba583-5698-4b9c-aea6-8c8e08da30a9;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;2026-09-27T12:00:00.000Z;SEED_STO_TRACKER;afedbb09-011c-4fc5-a490-d353792d67ce;RED;2026-09-27T12:00:00.000Z;FIORI;FuelOrderApprove;STO 4800310008 RED - JFK B61256;Fuel order FO-JFK-20260924-056 | STO 4800310008/00010 | Flight B61256 2026-09-24 | Station JFK | Status ERROR, light RED | STO quantity 5216.25 LTR | Uplifted 5216 LTR | Variance -0.005% | S/4 posting failed: M7 021 Deficit of SL Unrestricted-use 5,216 L : JET-A B6JT TK01 - goods issue against STO 4800310008 not posted;QUEUED;Logged, not delivered: no FIORI channel is configured in this system. Nothing was sent to the recipients above.
