@@ -18,6 +18,30 @@ using StoTrackerService from './sto-tracker-service';
 // controller scanning two hundred rows reads left to right and stops at the
 // first column that answers their question.
 
+// ===========================================================================
+// WHAT THE DATABASE CANNOT ORDER OR FILTER BY
+// ===========================================================================
+//
+// THE FOUR VIRTUALS ARE COMPUTED IN AN after-READ HANDLER, one page at a
+// time, and are in no table. A client that asks for $orderby=ageHours or
+// $filter=ruleSource eq 'CARRIER' is asking the database for a column that
+// does not exist there, and the request fails - at the moment a user clicks
+// a column header, which is the worst time to find out.
+//
+// THIS CORRECTS WHAT WAS SAID WHEN ageHours WAS ADDED: that it would be
+// sortable but not filterable. It is NEITHER. An age that is recomputed on
+// every read cannot be ordered by the database any more than it can be
+// filtered by it, and declaring the restriction is what stops Fiori Elements
+// offering the user a sort that would 500.
+annotate StoTrackerService.StoTrackers with @(
+    Capabilities: {
+        SortRestrictions  : { NonSortableProperties  : [ ageHours, amberHours,
+                                                         ruleName, ruleSource ] },
+        FilterRestrictions: { NonFilterableProperties: [ ageHours, amberHours,
+                                                         ruleName, ruleSource ] }
+    }
+);
+
 annotate StoTrackerService.StoTrackers with @(
 
     UI: {
@@ -84,8 +108,18 @@ annotate StoTrackerService.StoTrackers with @(
         LineItem: [
             // THE LIGHT FIRST, because it is the only column that says
             // whether the row needs you.
-            { $Type: 'UI.DataFieldForAnnotation', Target: '@UI.DataPoint#Light',
-              Label: 'Status', ![@UI.Importance]: #High },
+            //
+            // A PLAIN FIELD WITH A Criticality, NOT A DataFieldForAnnotation
+            // POINTING AT A DataPoint. The DataPoint form is right in a
+            // header facet, where it renders as a rated figure; in a TABLE
+            // COLUMN it asks Fiori Elements to build a data point out of a
+            // six-character string, and the column builder is one of the
+            // candidates for the table failing to instantiate at all on
+            // 10 Dec 2026 - filter bar rendered, no table beneath it.
+            // Criticality on an ordinary field is the documented way to
+            // colour a cell and needs no second annotation to resolve.
+            { Value: traffic_light,     Label: 'Status',        Criticality: criticality,
+              ![@UI.Importance]: #High },
 
             { Value: sto_number,        Label: 'STO No.',       ![@UI.Importance]: #High },
             { Value: sto_item,          Label: 'Item',          ![@UI.Importance]: #Low },
@@ -107,8 +141,8 @@ annotate StoTrackerService.StoTrackers with @(
             { Value: sto_quantity,      Label: 'STO quantity',  ![@UI.Importance]: #High },
             { Value: actual_quantity,   Label: 'Actual uplift', ![@UI.Importance]: #High },
             { Value: variance_qty,      Label: 'Variance',      ![@UI.Importance]: #High },
-            { $Type: 'UI.DataFieldForAnnotation', Target: '@UI.DataPoint#Variance',
-              Label: 'Variance %', ![@UI.Importance]: #High },
+            { Value: variance_pct,      Label: 'Variance %',    Criticality: criticality,
+              ![@UI.Importance]: #High },
 
             { Value: ticket_number,     Label: 'Fuel ticket',   ![@UI.Importance]: #Medium },
             { Value: gi_number,         Label: 'GI document',   ![@UI.Importance]: #Medium },
@@ -166,120 +200,72 @@ annotate StoTrackerService.StoTrackers with @(
         // tolerance / invoice pending."
         //
         // RENDERED AS TABS WITH COUNTS, which is the Fiori Elements mechanism
-        // that needs no custom code: each SelectionPresentationVariant below
-        // becomes a tab, and the framework puts the row count on it. A KPI
-        // header proper needs an analytical annotation and a custom header
-        // facet, and would show the same five numbers without being clickable
-        // - these are, and a controller wanting "the eleven GR-pending ones"
-        // gets them in one press.
+        // that needs no custom code: each variant below becomes a tab and the
+        // framework puts the row count on it. A KPI header proper needs an
+        // analytical annotation and a custom header facet, and would show the
+        // same five numbers without being clickable - these are, and a
+        // controller wanting "the eleven GR-pending ones" gets them in one
+        // press.
         //
         // EACH FILTERS ONE STORED FLAG. The flags are derived in
         // srv/lib/sto-tracker.js and the KPI entity counts the same columns,
         // so a tab's count and the KPI figure cannot disagree.
-        SelectionPresentationVariant #Open: {
+        //
+        // -----------------------------------------------------------------
+        // PLAIN SelectionVariant, NOT SelectionPresentationVariant - AND THE
+        // DIFFERENCE IS THE WHOLE REASON THE APP WOULD NOT OPEN.
+        // -----------------------------------------------------------------
+        //
+        // These were five SelectionPresentationVariants, each carrying a
+        // PresentationVariant whose Visualizations named '@UI.LineItem'. That
+        // puts Fiori Elements in MULTIPLE-TABLE MODE: one table per tab, each
+        // with an id derived from its visualization - and all five derived the
+        // SAME id from the SAME LineItem. The second one to be added threw
+        //
+        //   adding element with duplicate id
+        //   'com.fuelsphere.stotracker::StoTrackersList--fe::table::LineItem::Table'
+        //
+        // before a single row rendered. Measured on BTP Work Zone, 10 Dec 2026.
+        //
+        // A SelectionVariant carries NO visualization, which puts the list in
+        // SINGLE-TABLE MODE: one table, and the tabs change its filter. That
+        // is what this app wants anyway - the same twenty-eight columns in
+        // every bucket, differing only in which rows are in them. The sort
+        // comes from @UI.PresentationVariant above and applies to all five.
+        //
+        // THE OTHER WAY OUT WOULD HAVE BEEN FIVE QUALIFIED LINE ITEMS, one per
+        // tab, so that each table had a distinct id. That is five copies of a
+        // twenty-eight-column list to keep in step by hand, to gain per-tab
+        // columns nobody asked for.
+        SelectionVariant #Open: {
             Text: 'Open',
-            SelectionVariant: { SelectOptions: [
+            SelectOptions: [
                 { PropertyName: is_open, Ranges: [{ Sign: #I, Option: #EQ, Low: true }] }
-            ]},
-            // INLINED, NOT REFERENCED. A path to @UI.PresentationVariant
-            // compiles and emits Path= rather than AnnotationPath=, which
-            // Fiori Elements does not resolve - the tab then renders with a
-            // default unsorted table and the red rows are no longer first,
-            // which is the one ordering this app exists to provide. Repeated
-            // five times rather than shared, because a shared reference that
-            // silently does not resolve is worse than a repetition a reader
-            // can see.
-            PresentationVariant: {
-                SortOrder: [
-                    { Property: criticality, Descending: false },
-                    { Property: flight_date, Descending: true }
-                ],
-                Visualizations: [ '@UI.LineItem' ]
-            }
+            ]
         },
-        SelectionPresentationVariant #GiPending: {
+        SelectionVariant #GiPending: {
             Text: 'GI pending',
-            SelectionVariant: { SelectOptions: [
+            SelectOptions: [
                 { PropertyName: gi_pending, Ranges: [{ Sign: #I, Option: #EQ, Low: true }] }
-            ]},
-            // INLINED, NOT REFERENCED. A path to @UI.PresentationVariant
-            // compiles and emits Path= rather than AnnotationPath=, which
-            // Fiori Elements does not resolve - the tab then renders with a
-            // default unsorted table and the red rows are no longer first,
-            // which is the one ordering this app exists to provide. Repeated
-            // five times rather than shared, because a shared reference that
-            // silently does not resolve is worse than a repetition a reader
-            // can see.
-            PresentationVariant: {
-                SortOrder: [
-                    { Property: criticality, Descending: false },
-                    { Property: flight_date, Descending: true }
-                ],
-                Visualizations: [ '@UI.LineItem' ]
-            }
+            ]
         },
-        SelectionPresentationVariant #GrPending: {
+        SelectionVariant #GrPending: {
             Text: 'GR pending',
-            SelectionVariant: { SelectOptions: [
+            SelectOptions: [
                 { PropertyName: gr_pending, Ranges: [{ Sign: #I, Option: #EQ, Low: true }] }
-            ]},
-            // INLINED, NOT REFERENCED. A path to @UI.PresentationVariant
-            // compiles and emits Path= rather than AnnotationPath=, which
-            // Fiori Elements does not resolve - the tab then renders with a
-            // default unsorted table and the red rows are no longer first,
-            // which is the one ordering this app exists to provide. Repeated
-            // five times rather than shared, because a shared reference that
-            // silently does not resolve is worse than a repetition a reader
-            // can see.
-            PresentationVariant: {
-                SortOrder: [
-                    { Property: criticality, Descending: false },
-                    { Property: flight_date, Descending: true }
-                ],
-                Visualizations: [ '@UI.LineItem' ]
-            }
+            ]
         },
-        SelectionPresentationVariant #VarianceOut: {
+        SelectionVariant #VarianceOut: {
             Text: 'Variance out of tolerance',
-            SelectionVariant: { SelectOptions: [
+            SelectOptions: [
                 { PropertyName: variance_out, Ranges: [{ Sign: #I, Option: #EQ, Low: true }] }
-            ]},
-            // INLINED, NOT REFERENCED. A path to @UI.PresentationVariant
-            // compiles and emits Path= rather than AnnotationPath=, which
-            // Fiori Elements does not resolve - the tab then renders with a
-            // default unsorted table and the red rows are no longer first,
-            // which is the one ordering this app exists to provide. Repeated
-            // five times rather than shared, because a shared reference that
-            // silently does not resolve is worse than a repetition a reader
-            // can see.
-            PresentationVariant: {
-                SortOrder: [
-                    { Property: criticality, Descending: false },
-                    { Property: flight_date, Descending: true }
-                ],
-                Visualizations: [ '@UI.LineItem' ]
-            }
+            ]
         },
-        SelectionPresentationVariant #InvoicePending: {
+        SelectionVariant #InvoicePending: {
             Text: 'Invoice pending',
-            SelectionVariant: { SelectOptions: [
+            SelectOptions: [
                 { PropertyName: invoice_pending, Ranges: [{ Sign: #I, Option: #EQ, Low: true }] }
-            ]},
-            // INLINED, NOT REFERENCED. A path to @UI.PresentationVariant
-            // compiles and emits Path= rather than AnnotationPath=, which
-            // Fiori Elements does not resolve - the tab then renders with a
-            // default unsorted table and the red rows are no longer first,
-            // which is the one ordering this app exists to provide. Repeated
-            // five times rather than shared, because a shared reference that
-            // silently does not resolve is worse than a repetition a reader
-            // can see.
-            PresentationVariant: {
-                SortOrder: [
-                    { Property: criticality, Descending: false },
-                    { Property: flight_date, Descending: true }
-                ],
-                Visualizations: [ '@UI.LineItem' ]
-            }
+            ]
         },
 
         // =================================================================
