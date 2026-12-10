@@ -150,7 +150,8 @@ def money(v):
 # ---------------------------------------------------------------------------
 T = {n: Table(n) for n in ['MASTER_AIRPORTS', 'T001W_PLANT', 'STORAGE_LOCATION', 'COST_CENTER_MAPPING',
                            'MASTER_CONTRACTS', 'FLIGHT_SCHEDULE', 'FUEL_ORDERS', 'FUEL_TICKETS',
-                           'FUEL_DELIVERIES', 'INVOICES', 'INVOICE_ITEMS', 'FLIGHT_SUPPLIER_MAP']}
+                           'FUEL_DELIVERIES', 'INVOICES', 'INVOICE_ITEMS', 'FLIGHT_SUPPLIER_MAP',
+                           'FUEL_STOCK_MOVEMENT_LEDGER', 'FUEL_STOCK_BALANCE']}
 
 # ---------------------------------------------------------------------------
 # master data
@@ -255,9 +256,11 @@ else:
 # chosen set, so the same orders carry the same story on every run:
 #   GI_ONLY   goods issue posted, goods receipt not  -> stock in transit
 #   ERROR     goods issue refused by S/4             -> the message is kept
-#   TICKETED  ticket captured, nothing posted yet
 # everything else: STO, GI and GR all posted.
-MIX = {3: 'GI_ONLY', 11: 'GI_ONLY', 7: 'ERROR', 15: 'TICKETED'}
+# Index 15 (B6225, 25 Sep) was TICKETED - nothing posted - until 10 Dec 2026,
+# when the goods issue was posted so that only the refused goods issue
+# (B61256) holds an into-plane invoice back.
+MIX = {3: 'GI_ONLY', 11: 'GI_ONLY', 15: 'GI_ONLY', 7: 'ERROR'}
 
 # ---------------------------------------------------------------------------
 # orders, tickets, deliveries
@@ -271,6 +274,7 @@ for r in orders.rows:
         orders.dirty = True
 
 tickets.add_column('uplift_source', 'SUPPLIER')
+tickets.add_column('station_code')
 for c in ('storage_location_ID', 'storage_location_code', 's4_sto_number', 's4_sto_item',
           's4_gi_number', 's4_gi_year', 's4_gr_accounting_doc'):
     tickets.add_column(c)
@@ -357,6 +361,48 @@ for inv_id, n in touched.items():
         inv['notes'] += marker
     T['INVOICES'].dirty = True
     print(f'  {inv["invoice_number"]}: {n} fuel line(s) removed, {len(lines)} remain, net {money(net)}')
+
+
+# ---------------------------------------------------------------------------
+# own-stock tickets are numbered as own stock, and every JFK ticket names JFK
+# ---------------------------------------------------------------------------
+# A BULK TICKET CARRIED THE SUPPLIER'S NUMBER - "WFS-JFK-403918" beside "Fuel
+# source: Own - Fuel Farm" - because the uplift was reassigned from a supplier
+# after the ticket was seeded. The fuel farm issues its own delivery ticket,
+# so the 27 are renumbered JFK-FF-<digits> (fuel farm), with the farm's
+# dispatch note B6JT-DN-<digits> as the reference, and every place that
+# quotes the number follows: the agent's invoice line (number and text) and
+# the batch reference of the tail's valuation layers. The digits are kept so
+# the old and new numbers can be matched by eye.
+#
+# THE STATION, because the ticket's Station field was blank on every JFK
+# ticket: the column is only derived on capture, and seeded rows predate it.
+import re as _re
+renum = {}
+for t in tickets.rows:
+    o = ordr.get(t['order_ID']) if t['order_ID'] else None
+    if o and o['station_code'] == 'JFK' and flights.get(o['flight_ID'], {}).get('airline_code') == 'B6':
+        if t['station_code'] != 'JFK':
+            t['station_code'] = 'JFK'
+    if t['uplift_source'] != 'BULK':
+        continue
+    m = _re.match(r'^(?:WFS|SHL)-JFK-(\d+)$', t['ticket_number'])
+    if m:
+        new = f'JFK-FF-{m.group(1)}'
+        renum[t['ticket_number']] = new
+        t.update(ticket_number=new, supplier_ticket_ref=f'B6JT-DN-{m.group(1)}')
+for it in items.rows:
+    old = it['ticket_number']
+    if old in renum:
+        it['ticket_number'] = renum[old]
+        it['description'] = it['description'].replace(old, renum[old])
+        items.dirty = True
+for name in ('FUEL_STOCK_MOVEMENT_LEDGER', 'FUEL_STOCK_BALANCE'):
+    for r in T[name].rows:
+        if r.get('batch_ref') in renum:
+            r['batch_ref'] = renum[r['batch_ref']]
+            T[name].dirty = True
+print(f'{len(renum)} own-stock ticket(s) renumbered JFK-FF-*')
 
 # ---------------------------------------------------------------------------
 # the other JFK uplifts: the ticket shows the PO and GR it was bought on

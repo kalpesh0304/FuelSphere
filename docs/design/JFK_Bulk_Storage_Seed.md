@@ -42,19 +42,23 @@ a fuel invoice from the supplier.
 Four of the 27 rows have a missing document, so the tracker has something to show. Judged as at
 27 Sep 12:00 UTC:
 
-| Order | What happened | Tracker |
-|---|---|---|
-| FO-JFK-20260924-022, -086 | GI posted, GR not posted | GI_POSTED, amber |
-| FO-JFK-20260924-056 | S/4 refused the GI (M7 021 deficit in B6JT/TK01) | ERROR, red |
-| FO-JFK-20260925-038 | Ticket captured, nothing posted yet | TICKETED |
+| Order | Flight | What happened | Tracker |
+|---|---|---|---|
+| FO-JFK-20260924-022, -086 | B61107, B6283 | GI posted, GR not posted | GI_POSTED, amber |
+| FO-JFK-20260925-038 | B6225 | GI posted, GR not posted | GI_POSTED, amber |
+| FO-JFK-20260924-056 | B61256 | S/4 refused the GI (M7 021 deficit in B6JT/TK01) | ERROR, red |
 
-Allied still billed the into-plane service on all four. On a stock transport order the goods
-issue (351) proves the uplift, so the two GI-only lines pass. The two with no goods issue fail
-**INV466** ("no goods issue against stock transport order ..."), so ITP-ALLIED-JFK-20260924 and
--20260925 each have one gated line. ITP-ALLIED-JFK-20260926 is clear.
+On a stock transport order the goods issue proves the uplift, so Allied's lines for the three
+GI-only flights pass. Only B61256 fails **INV466** ("no goods issue against stock transport
+order ..."), so ITP-ALLIED-JFK-20260924 is gated on one line, and -20260925 and -20260926 are clear.
 
-The other 23 are INVOICE_PEND and green. The goods receipt has posted, and the into-plane
-accrual (litres × 0.0165, `accrual_basis = CONTRACT_RATE`) stays open until Allied's invoice is posted.
+## Own-stock tickets
+
+- **Numbering.** The 27 bulk tickets are numbered `JFK-FF-<digits>`, with the fuel farm's dispatch
+  note `B6JT-DN-<digits>` as the reference. They keep the digits of the supplier number they
+  replaced. Allied's invoice lines and the tails' valuation batch references use the same numbers.
+- **Fuel supplier.** It reads "Own - Fuel Farm" with no vendor number.
+- **Station.** Every JFK B6 ticket shows station JFK.
 
 ## Regenerating
 

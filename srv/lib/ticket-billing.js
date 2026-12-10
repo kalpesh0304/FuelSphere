@@ -1,4 +1,5 @@
 const cds = require('@sap/cds');
+const FS = require('./fuel-source');
 const { SELECT } = cds.ql;
 
 /**
@@ -49,7 +50,7 @@ const { SELECT } = cds.ql;
 // report asks for the columns it displays, and the station, the carrier
 // and the delivery day are not among them.
 const TICKET_COLUMNS = ['ID', 'order_ID', 'flight_ID',
-                        'station_code', 'carrier_code', 'delivery_timestamp'];
+                        'station_code', 'carrier_code', 'delivery_timestamp', 'uplift_source'];
 
 async function applyTicketBilling(rows) {
     const list = (Array.isArray(rows) ? rows : [rows]).filter(r => r && r.ID);
@@ -62,6 +63,7 @@ async function applyTicketBilling(rows) {
     const stored = await cds.db.run(SELECT.from('fuelsphere.FUEL_TICKETS')
         .columns(...TICKET_COLUMNS).where({ ID: { in: ids } }));
     const orderOf = new Map(stored.map(t => [t.ID, t.order_ID]));
+    const storedById = new Map(stored.map(t => [t.ID, t]));
 
     // ---- the supplier, through the order ---------------------------------
     const orderIds = [...new Set(stored.map(t => t.order_ID).filter(Boolean))];
@@ -190,6 +192,17 @@ async function applyTicketBilling(rows) {
 
         r.supplier_name_v = supplier ? supplier.supplier_name : null;
         r.s4_vendor_no_v  = supplier ? supplier.s4_vendor_no : null;
+
+        // OWN FUEL HAS NO VENDOR, AND SAYS SO (10 Dec 2026). A ticket drawn
+        // from the airline's own fuel farm or a temp tank showed a blank fuel
+        // supplier, which reads as missing data. It names the source instead,
+        // in the same words as the source field, and keeps the vendor number
+        // empty - there is no vendor to number.
+        const src = (storedById.get(r.ID) || {}).uplift_source;
+        if (FS.isOwnStock(src)) {
+            r.supplier_name_v = FS.label(src);
+            r.s4_vendor_no_v  = null;
+        }
 
         // FUEL FIRST, THEN BY LINE NUMBER. A null charge counts as fuel: the
         // column was added after 1,776 lines had been captured, and a line
