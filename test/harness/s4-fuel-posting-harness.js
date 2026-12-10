@@ -534,9 +534,14 @@ describe('S/4HANA fuel ticket posting', () => {
         const s4 = require(`${PROJECT}/srv/lib/s4-fuel-posting`);
         const { SELECT } = cds.ql;
 
+        // AN UNPOSTED TICKET, 10 Dec 2026. postTicketToS4 returns at once on
+        // a ticket already posted (status S) and records no attempt, which is
+        // correct; the JFK seed now carries posted tickets, and the first row
+        // this used to take is one of them. The criterion is about what an
+        // attempt stores, so it needs a ticket an attempt will be made for.
         const t = await cds.db.run(SELECT.one.from('fuelsphere.FUEL_TICKETS')
             .columns('ID', 'internal_number')
-            .where({ flight_ID: { '!=': null }, order_ID: { '!=': null } }));
+            .where({ flight_ID: { '!=': null }, order_ID: { '!=': null }, s4_posting_status: null }));
         assert.ok(t, 'no ticket to post');
 
         await s4.postTicketToS4(t.ID);
@@ -601,7 +606,7 @@ describe('S/4HANA fuel ticket posting', () => {
 
         const t = await cds.db.run(SELECT.one.from('fuelsphere.FUEL_TICKETS')
             .columns('ID', 'ticket_number', 'internal_number', 'aircraft_reg', 'flight_number')
-            .where({ flight_ID: { '!=': null }, internal_number: { '!=': null } }));
+            .where({ flight_ID: { '!=': null }, internal_number: { '!=': null }, s4_posting_status: null }));
         assert.ok(t, 'no identifiable ticket to post');
 
         await s4.postTicketToS4(t.ID);

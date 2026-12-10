@@ -51,7 +51,7 @@ function oldAnswer(flight, designations) {
 
 describe('the maps answer what the designations answered', () => {
 
-    let flights, designations, resolved, suppliers;
+    let flights, designations, resolved, suppliers, airports, selfRows;
 
     before(async () => {
         const d = await db();
@@ -61,7 +61,21 @@ describe('the maps answer what the designations answered', () => {
         resolved = await d.run(cds.ql.SELECT.from('fuelsphere.FLIGHT_DESIGNATED_SUPPLIER'));
         suppliers = new Map((await d.run(cds.ql.SELECT.from('fuelsphere.MASTER_SUPPLIERS')
             .columns('ID', 'supplier_name'))).map(s => [s.ID, s.supplier_name]));
+        airports = new Map((await d.run(cds.ql.SELECT.from('fuelsphere.MASTER_AIRPORTS')
+            .columns('ID', 'iata_code'))).map(a => [a.ID, a.iata_code]));
+        selfRows = await d.run(cds.ql.SELECT.from('fuelsphere.FLIGHT_SUPPLIER_MAP')
+            .where({ self_supplied: true, is_active: true }));
     });
+
+    // A FLIGHT FUELLED FROM THE AIRLINE'S OWN STOCK ON THAT DAY, by its
+    // flight-level map row. Read from the maps rather than from the view,
+    // which carries no self-supply column.
+    const selfSuppliedOn = (f) => selfRows.some(m =>
+        m.flight_number === f.flight_number
+        && airports.get(m.airport_ID) === f.origin_airport
+        && (!m.carrier_carrier_code || m.carrier_carrier_code === f.airline_code)
+        && (!m.valid_from || String(m.valid_from) <= String(f.flight_date))
+        && (!m.valid_to || String(m.valid_to) >= String(f.flight_date)));
 
     // ------------------------------------------------------------- EXIT-1 --
     it('EXIT-1  both sides have something to say', () => {
@@ -79,7 +93,7 @@ describe('the maps answer what the designations answered', () => {
     it('EXIT-2  every flight resolves to the same supplier as before', () => {
         const now = new Map(resolved.map(r => [r.flight_ID, r]));
         const differ = [];
-        let agreed = 0, bothNone = 0;
+        let agreed = 0, bothNone = 0, selfSupplied = 0;
 
         // ONLY THE CARRIERS THE LEGACY TABLE KNOWS. The migration moved B6
         // and AC designations into the maps; TAP (TP) was seeded on 27 Oct
@@ -100,12 +114,22 @@ describe('the maps answer what the designations answered', () => {
 
             if (!nameBefore && !nameAfter) { bothNone++; continue; }
             if (nameBefore === nameAfter) { agreed++; continue; }
+
+            // NOT A MIGRATION DIFFERENCE, 10 Dec 2026. DESIGNATED_SUPPLIERS
+            // cannot express "no vendor, the airline's own bulk stock" - the
+            // self_supplied flag arrived on the maps on 9 Dec, after the
+            // migration - so a flight mapped self-supplied since then has no
+            // legacy answer to agree with. It must then name NO supplier: a
+            // self-supplied flight resolving to a vendor is wrong whatever the
+            // legacy table said, and stays in `differ`.
+            if (selfSuppliedOn(f) && !nameAfter) { selfSupplied++; continue; }
             differ.push(`${f.flight_number} ${f.flight_date} ${f.origin_airport}: `
                 + `was ${nameBefore || '(none)'}, now ${nameAfter || '(none)'}`);
         }
 
         out(`${agreed} flight(s) resolve to the same supplier; ${bothNone} resolve to `
-          + `nothing on both sides; ${differ.length} differ`);
+          + `nothing on both sides; ${selfSupplied} self-supplied since the migration, none naming a vendor; `
+          + `${differ.length} differ`);
         for (const d of differ.slice(0, 8)) out('  DIFF ' + d);
         assert.deepStrictEqual(differ, [],
             `${differ.length} flight(s) resolve differently after the migration`);

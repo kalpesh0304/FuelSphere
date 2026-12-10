@@ -150,7 +150,7 @@ def money(v):
 # ---------------------------------------------------------------------------
 T = {n: Table(n) for n in ['MASTER_AIRPORTS', 'T001W_PLANT', 'STORAGE_LOCATION', 'COST_CENTER_MAPPING',
                            'MASTER_CONTRACTS', 'FLIGHT_SCHEDULE', 'FUEL_ORDERS', 'FUEL_TICKETS',
-                           'FUEL_DELIVERIES', 'INVOICES', 'INVOICE_ITEMS']}
+                           'FUEL_DELIVERIES', 'INVOICES', 'INVOICE_ITEMS', 'FLIGHT_SUPPLIER_MAP']}
 
 # ---------------------------------------------------------------------------
 # master data
@@ -274,6 +274,7 @@ for r in tickets.rows:
         tickets.dirty = True
 
 deliveries = {d['order_ID']: d for d in T['FUEL_DELIVERIES'].rows}
+ordr = {o['ID']: o for o in orders.rows}
 
 removed_lines = []
 stories = Counter()
@@ -293,7 +294,11 @@ for i, o in enumerate(chosen):
              s4_sto_number=sto, s4_sto_item='00010',
              sto_status='IN_PROGRESS' if story in ('GI_ONLY', 'ERROR', 'TICKETED') else 'COMPLETED',
              into_plane_agent_ID=ALLIED, into_plane_contract_ID=ALLIED_CONTRACT,
-             notes=note if o['notes'].startswith('UPLIFT FROM OWN BULK') else f'{note} {o["notes"]}',
+             # A re-run keeps the original order note after the marker.
+             notes=(f'{note} {o["notes"].split(" Seeded " + STAMP[:10] + ". ", 1)[1]}'
+                    if o['notes'].startswith('UPLIFT FROM OWN BULK') and (' Seeded ' + STAMP[:10] + '. ') in o['notes']
+                    else o['notes'] if o['notes'].startswith('UPLIFT FROM OWN BULK')
+                    else f'{note} {o["notes"]}'),
              modified_at=STAMP, modified_by=BY)
 
     t.update(uplift_source='BULK', storage_location_ID=TANK_ID, storage_location_code=TANK_CODE,
@@ -346,6 +351,92 @@ for inv_id, n in touched.items():
         inv['notes'] += marker
     T['INVOICES'].dirty = True
     print(f'  {inv["invoice_number"]}: {n} fuel line(s) removed, {len(lines)} remain, net {money(net)}')
+
+# ---------------------------------------------------------------------------
+# the other JFK uplifts: the ticket shows the PO and GR it was bought on
+# ---------------------------------------------------------------------------
+# A BOUGHT UPLIFT SHOULD READ AS ONE ON ITS TICKET. The purchase order sits on
+# the order and the goods receipt on the delivery, and no seeded ticket carried
+# either - so a JFK ticket bought from WFS showed blank PO and GR fields beside
+# a bulk-storage ticket showing its STO, GI and GR. The ticket's own fields are
+# where s4-fuel-posting writes them, and the invoice resolution prefers them,
+# so they are copied down here, unchanged in value. The STO fields stay blank:
+# nothing moved between plants.
+contract_s4 = {c['ID']: c['s4_contract_number'] for c in mc.rows}
+bought = 0
+for t in tickets.rows:
+    o = next((x for x in [ordr.get(t['order_ID'])] if x), None) if t['order_ID'] else None
+    if not o or o['station_code'] != 'JFK' or o.get('fuel_supply_source') != 'SUPPLIER':
+        continue
+    f = flights.get(o['flight_ID'])
+    if not f or f['airline_code'] != 'B6' or not o['s4_po_number']:
+        continue
+    d = deliveries.get(o['ID'])
+    when = t['delivery_timestamp']
+    t.update(s4_po_number=o['s4_po_number'], s4_po_item=o['s4_po_item'] or '00010',
+             s4_po_quantity=t['quantity'], s4_po_unit=t['uom_code'] or 'LTR',
+             s4_contract_number=contract_s4.get(o['contract_ID'], '') or '',
+             s4_gr_number=(d or {}).get('s4_gr_number', '') or '',
+             s4_gr_year=((d or {}).get('s4_gr_year') or when[:4]) if (d or {}).get('s4_gr_number') else '',
+             s4_sto_number='', s4_sto_item='', s4_gi_number='', s4_gi_year='',
+             s4_posting_status='S', s4_posted_at=when, s4_fi_posting_date=when[:10])
+    bought += 1
+print(f'{bought} JFK supplier ticket(s) now carry their PO and GR')
+
+# ---------------------------------------------------------------------------
+# the flight's own arrangement says the same thing as its order
+# ---------------------------------------------------------------------------
+# WITHOUT THIS THE FLIGHT PAGE CONTRADICTS THE ORDER. The station map still
+# names World Fuel Services as JFK's default - correctly, nine uplifts in ten
+# are bought - so a flight with no flight-level row shows WFS as its supplier
+# while its order says "Bulk storage location". A flight-level row is the
+# override the table exists for: self_supplied (our own fuel, no vendor, so no
+# supplier and no contract - CAR415) with Allied still driving the truck,
+# which is what Allied's invoice says.
+#
+# ONE DAY WIDE. A flight number recurs every day it flies and the other days
+# are bought from the supplier, so the row is valid on the flight date only.
+# Eleven of these flight numbers already carry an open-ended flight row from
+# the October migration; an overlapping second row would be refused at save
+# (CAR404) and would tie in the resolver, which then answers nothing. So the
+# migrated row is split around the day: it ends the day before, the
+# self-supplied row covers the day, and a copy of the migrated row resumes the
+# day after.
+import datetime as _dt
+fsm = T['FLIGHT_SUPPLIER_MAP']
+fsm.add_column('self_supplied', 'false')
+fsm.add_column('into_plane_contract_line_item')
+for r in fsm.rows:
+    if not r['self_supplied']:
+        r['self_supplied'] = 'false'
+day_of = lambda d: _dt.date.fromisoformat(d)
+iso = lambda d: d.isoformat()
+for o in chosen:
+    f = flights[o['flight_ID']]
+    fn, d = f['flight_number'], day_of(f['flight_date'])
+    self_id = uid('FLIGHT_SUPPLIER_MAP', 'SELF', fn, iso(d))
+    for r in [r for r in fsm.rows if r['flight_number'] == fn and r['airport_ID'] == JFK_AIRPORT
+              and r['carrier_carrier_code'] == 'B6' and r['ID'] != self_id
+              and r['created_by'] != BY + '_RESUME']:
+        start = day_of(r['valid_from']) if r['valid_from'] else None
+        end = day_of(r['valid_to']) if r['valid_to'] else None
+        if (start and start > d) or (end and end < d):
+            continue                                   # does not cover the day
+        resume = dict(r, ID=uid('FLIGHT_SUPPLIER_MAP', 'RESUME', r['ID'], iso(d)),
+                      valid_from=iso(d + _dt.timedelta(days=1)), valid_to=r['valid_to'],
+                      created_at=STAMP, created_by=BY + '_RESUME', modified_at=STAMP, modified_by=BY,
+                      notes=f'Resumes {r["notes"].rstrip(".")} after the self-supplied uplift of {iso(d)}.')
+        r.update(valid_to=iso(d - _dt.timedelta(days=1)), modified_at=STAMP, modified_by=BY)
+        upsert(fsm, 'ID', resume)
+    upsert(fsm, 'ID', dict(
+        ID=self_id, is_active='true', created_at=STAMP, created_by=BY, modified_at=STAMP, modified_by=BY,
+        flight_number=fn, airport_ID=JFK_AIRPORT, carrier_carrier_code='B6',
+        supplier_ID='', supplier_performs_uplift='false',
+        into_plane_agent_ID=ALLIED, into_plane_contract_ID=ALLIED_CONTRACT, into_plane_contract_line_item='10',
+        valid_from=iso(d), valid_to=iso(d), self_fuelled='false', self_supplied='true',
+        notes=f'{fn} on {iso(d)} is fuelled from JetBlue\u2019s own JFK bulk storage ({TANK_CODE}) - '
+              f'no vendor, stock transport order {o["s4_sto_number"]}; Allied Aviation Services puts it in the wing.'))
+fsm.dirty = True
 
 print('\nmix:', dict(stories))
 print(f'chosen orders: {", ".join(o["order_number"] for o in chosen[:6])} ...')

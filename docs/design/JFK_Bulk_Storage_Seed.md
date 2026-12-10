@@ -12,6 +12,19 @@ a fuel invoice from the supplier.
 | Fuel invoice | Shell / WFS | **none**. The fuel line was removed from the supplier invoice |
 | Into-plane invoice | Allied Aviation Services | Allied Aviation Services (unchanged) |
 
+## Flight arrangement and documents on screen
+
+- **Flight-level mapping.** Each of the 27 flights has a one-day FLIGHT_SUPPLIER_MAP row:
+  self-supplied (own fuel, so no supplier and no contract), with Allied as the into-plane agent.
+  The flight page therefore shows "Self - own bulk storage" on that date. The station map still
+  names WFS as the JFK default.
+  - Eleven of these flight numbers already had an open-ended flight row from the October
+    migration. That row now ends the day before and resumes the day after, so the other days
+    still show Shell.
+- **Bought uplifts show their PO and GR on the ticket.** The 237 JFK supplier tickets now carry
+  the PO, PO item, contract and GR already on their order and delivery. Their STO and GI are
+  blank. The bulk tickets carry the STO, GI and GR, and no PO.
+
 ## Master data added
 
 - **Tank farm** `JFK-BULK` (STORAGE_LOCATION, type BULK): plant **B6JT**, storage location
