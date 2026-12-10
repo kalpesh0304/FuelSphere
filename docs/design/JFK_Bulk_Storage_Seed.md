@@ -72,3 +72,9 @@ Run them in that order. The last two do not write rows by hand: they run the com
 and export what it produces. `FS_SEED_NOW` changes the moment the tracker is judged
 against. **Refresh all** in the app re-judges every row against today, and from today
 the 23 green rows turn amber, because a September into-plane accrual is still open.
+
+## Flight designation shows only the arrangement on the flight date (10 Dec 2026)
+
+`FLIGHT_SCHEDULE.designation` now filters by `valid_from`/`valid_to` against `flight_date`.
+All 27 own-fuel flights show one row — **Own - Fuel Farm**. The same flight number on other
+days still shows its supplier (e.g. B6115 on 25 Sep → Shell). Needs a redeploy (schema change).

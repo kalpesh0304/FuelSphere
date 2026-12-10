@@ -1056,11 +1056,12 @@ annotate PlanningService.importFlightScheduleExcel with (
 // #FlightBlock   "is there an arrangement for THIS flight?"
 // #StationBlock  "and what does this station do otherwise?"
 //
-// Both carry the validity window. NEITHER ASSOCIATION FILTERS BY DATE - a
-// date in the `on` condition narrows a row set without picking one, so a
-// screen could show an expired designation beside a live one with nothing
-// saying which. Showing valid_from and valid_to lets the reader see the
-// window instead of trusting it.
+// Both carry the validity window. ~~NEITHER ASSOCIATION FILTERS BY DATE~~ -
+// REVERSED 10 Dec 2026 for `designation`: it now keeps only rows valid on
+// the flight date. What was claimed: showing every window lets the reader
+// judge. What happened: a one-day own-fuel-farm arrangement sat between two
+// open-ended Shell rows on B6115 and read as three competing designations.
+// The window columns stay, so a reader still sees the row's validity.
 // ============================================================================
 annotate PlanningService.DesignatedSuppliers with @(
     UI: {
