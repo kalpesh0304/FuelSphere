@@ -366,6 +366,18 @@ async function resolveLine(item, tx) {
         || (out.delivery && out.delivery.s4_gr_number) || null;
     out.gr_source = ticket.s4_gr_number ? 'TICKET_S4'
         : ((out.delivery && out.delivery.s4_gr_number) ? 'DELIVERY_SIMULATED' : null);
+
+    // ON A STOCK TRANSPORT ORDER THE UPLIFT IS PROVEN BY THE GOODS ISSUE
+    // (10 Dec 2026). Fuel drawn from own bulk storage leaves the tank-farm
+    // plant on a 351 goods issue at the moment it goes into the wing; the 101
+    // goods receipt at the station is the stock-transfer bookkeeping that
+    // follows, and can lag. The agent's service was performed when the fuel
+    // went in, so the GI is the receipt this rung is looking for. Only for the
+    // STO arm: a purchased uplift has no GI, and its GR is still required.
+    if (!out.resolved_gr_number && out.po_source === 'STO' && ticket.s4_gi_number) {
+        out.resolved_gr_number = ticket.s4_gi_number;
+        out.gr_source = 'TICKET_GI';
+    }
     if (!out.failure && !out.resolved_gr_number) out.failure = 'NO_GR';
 
     return out;
@@ -716,8 +728,12 @@ async function runChecks(invoice, items, opts, tx) {
                 break;
             case 'NO_GR':
                 push(raise(registry, C.NO_GR, { ...at,
-                    message: `No goods receipt against order ${res.order.order_number}. `
-                           + `Nothing records that the fuel was received.` }));
+                    message: res.po_source === 'STO'
+                        ? `No goods issue against stock transport order ${res.resolved_po_number} `
+                        + `(order ${res.order.order_number}). On the books the fuel has not left the `
+                        + `tank farm, so the into-plane service has no uplift to stand on.`
+                        : `No goods receipt against order ${res.order.order_number}. `
+                        + `Nothing records that the fuel was received.` }));
                 break;
         }
 

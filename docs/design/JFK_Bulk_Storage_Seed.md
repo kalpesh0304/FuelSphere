@@ -48,9 +48,10 @@ Four of the 27 rows have a missing document, so the tracker has something to sho
 | FO-JFK-20260924-056 | S/4 refused the GI (M7 021 deficit in B6JT/TK01) | ERROR, red |
 | FO-JFK-20260925-038 | Ticket captured, nothing posted yet | TICKETED |
 
-Allied still billed the into-plane service on these four uplifts, so their lines fail
-**INV466** (no goods receipt). These are real findings, and the invoices are gated:
-ITP-ALLIED-JFK-20260924 has 3 lines and -20260925 has 1.
+Allied still billed the into-plane service on all four. On a stock transport order the goods
+issue (351) proves the uplift, so the two GI-only lines pass. The two with no goods issue fail
+**INV466** ("no goods issue against stock transport order ..."), so ITP-ALLIED-JFK-20260924 and
+-20260925 each have one gated line. ITP-ALLIED-JFK-20260926 is clear.
 
 The other 23 are INVOICE_PEND and green. The goods receipt has posted, and the into-plane
 accrual (litres × 0.0165, `accrual_basis = CONTRACT_RATE`) stays open until Allied's invoice is posted.
